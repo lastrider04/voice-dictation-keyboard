@@ -1,0 +1,123 @@
+package com.moj.voicekeyboard
+
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import java.io.File
+
+class SpeechApiTest {
+
+    private lateinit var server: MockWebServer
+    private lateinit var audio: File
+    private val api = SpeechApi()
+
+    @Before
+    fun setUp() {
+        server = MockWebServer().apply { start() }
+        audio = File.createTempFile("dictation", ".m4a").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+    }
+
+    @After
+    fun tearDown() {
+        server.shutdown()
+        audio.delete()
+    }
+
+    @Test
+    fun transcribe_sendsMultipartAndParsesText() {
+        server.enqueue(MockResponse().setBody("""{"text":"  hello world  ","x_groq":{"id":"req_1"}}"""))
+
+        val text = api.transcribe(
+            url = server.url("/openai/v1/audio/transcriptions").toString(),
+            apiKey = "sk-test",
+            model = "whisper-large-v3",
+            audio = audio,
+            language = "en",
+        )
+
+        assertEquals("hello world", text)
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/openai/v1/audio/transcriptions", req.path)
+        assertEquals("Bearer sk-test", req.getHeader("Authorization"))
+        assertTrue(req.getHeader("Content-Type")!!.startsWith("multipart/form-data"))
+        val body = req.body.readUtf8()
+        assertTrue(body.contains("name=\"model\""))
+        assertTrue(body.contains("whisper-large-v3"))
+        assertTrue(body.contains("name=\"language\""))
+        assertTrue(body.contains("name=\"file\"; filename=\"${audio.name}\""))
+        assertTrue(body.contains("Content-Type: audio/mp4"))
+    }
+
+    @Test
+    fun transcribe_omitsBlankLanguage() {
+        server.enqueue(MockResponse().setBody("""{"text":"hi"}"""))
+        api.transcribe(server.url("/t").toString(), "k", "m", audio, language = " ")
+        assertFalse(server.takeRequest().body.readUtf8().contains("name=\"language\""))
+    }
+
+    @Test
+    fun transcribe_httpErrorSurfacesMessageButNotKey() {
+        server.enqueue(
+            MockResponse().setResponseCode(401)
+                .setBody("""{"error":{"message":"Invalid API Key","type":"invalid_request_error"}}"""),
+        )
+        try {
+            api.transcribe(server.url("/t").toString(), "sk-secret-123", "m", audio)
+            fail("expected ApiException")
+        } catch (e: ApiException) {
+            assertTrue(e.message!!.contains("401"))
+            assertTrue(e.message!!.contains("Invalid API Key"))
+            assertFalse(e.message!!.contains("sk-secret-123"))
+        }
+    }
+
+    @Test
+    fun parseTranscription_rejectsMalformedBody() {
+        try {
+            SpeechApi.parseTranscription("""{"nope":1}""")
+            fail("expected ApiException")
+        } catch (e: ApiException) {
+            // expected
+        }
+    }
+
+    @Test
+    fun cleanup_sendsChatRequestAndParsesContent() {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"id":"c1","choices":[{"index":0,"message":{"role":"assistant","content":"Hello, world.\n"}}]}""",
+            ),
+        )
+
+        val out = api.cleanup(server.url("/v1/chat/completions").toString(), "k2", "llama", "um hello world", "PROMPT")
+
+        assertEquals("Hello, world.", out)
+        val req = server.takeRequest()
+        assertEquals("Bearer k2", req.getHeader("Authorization"))
+        val json = JSONObject(req.body.readUtf8())
+        assertEquals("llama", json.getString("model"))
+        val messages = json.getJSONArray("messages")
+        assertEquals("system", messages.getJSONObject(0).getString("role"))
+        assertEquals("PROMPT", messages.getJSONObject(0).getString("content"))
+        assertEquals("user", messages.getJSONObject(1).getString("role"))
+        assertEquals("um hello world", messages.getJSONObject(1).getString("content"))
+    }
+
+    @Test
+    fun parseChatCompletion_rejectsEmptyChoices() {
+        try {
+            SpeechApi.parseChatCompletion("""{"choices":[]}""")
+            fail("expected ApiException")
+        } catch (e: ApiException) {
+            // expected
+        }
+    }
+}
