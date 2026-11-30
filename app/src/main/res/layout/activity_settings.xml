@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fitsSystemWindows="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/app_name"
+            android:textSize="24sp"
+            android:textStyle="bold" />
+
+        <TextView
+            style="@style/SectionHeader"
+            android:text="@string/setup_title" />
+
+        <TextView
+            android:id="@+id/setup_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:lineSpacingExtra="4dp" />
+
+        <Button
+            android:id="@+id/btn_enable"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/btn_enable" />
+
+        <Button
+            android:id="@+id/btn_select"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/btn_select" />
+
+        <Button
+            android:id="@+id/btn_permission"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/btn_permission" />
+
+        <EditText
+            android:id="@+id/try_it"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="@string/try_it_hint"
+            android:importantForAutofill="no"
+            android:inputType="textMultiLine|textCapSentences"
+            android:minLines="2" />
+
+        <TextView
+            style="@style/SectionHeader"
+            android:text="@string/section_transcription" />
+
+        <TextView style="@style/FieldLabel" android:text="@string/label_transcription_url" />
+        <EditText android:id="@+id/transcription_url" style="@style/Field" android:inputType="textUri" />
+
+        <TextView style="@style/FieldLabel" android:text="@string/label_api_key" />
+        <EditText android:id="@+id/api_key" style="@style/Field" android:inputType="textPassword" />
+
+        <TextView style="@style/FieldLabel" android:text="@string/label_transcription_model" />
+        <EditText android:id="@+id/transcription_model" style="@style/Field" android:inputType="text" />
+
+        <TextView style="@style/FieldLabel" android:text="@string/label_language" />
+        <EditText android:id="@+id/language" style="@style/Field" android:inputType="text" />
+
+        <TextView
+            style="@style/SectionHeader"
+            android:text="@string/section_cleanup" />
+
+        <Switch
+            android:id="@+id/cleanup_enabled"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/label_cleanup_enabled" />
+
+        <TextView style="@style/FieldLabel" android:text="@string/label_cleanup_url" />
+        <EditText android:id="@+id/cleanup_url" style="@style/Field" android:inputType="textUri" />
+
+        <TextView style="@style/FieldLabel" android:text="@string/label_cleanup_api_key" />
+        <EditText android:id="@+id/cleanup_api_key" style="@style/Field" android:inputType="textPassword" />
+
+        <TextView style="@style/FieldLabel" android:text="@string/label_cleanup_model" />
+        <EditText android:id="@+id/cleanup_model" style="@style/Field" android:inputType="text" />
+
+        <TextView style="@style/FieldLabel" android:text="@string/label_cleanup_prompt" />
+        <EditText
+            android:id="@+id/cleanup_prompt"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="top"
+            android:importantForAutofill="no"
+            android:inputType="textMultiLine"
+            android:minLines="3" />
+
+        <Button
+            android:id="@+id/btn_reset_prompt"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/btn_reset_prompt" />
+
+        <Button
+            android:id="@+id/btn_save"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/btn_save" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/footer"
+            android:textSize="12sp" />
+    </LinearLayout>
+</ScrollView>
