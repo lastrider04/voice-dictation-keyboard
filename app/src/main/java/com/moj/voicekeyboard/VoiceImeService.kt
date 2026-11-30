@@ -75,7 +75,7 @@ class VoiceImeService : InputMethodService() {
     override fun onStartInputView(info: android.view.inputmethod.EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         cleanupToggle?.isChecked = prefs.cleanupEnabled
-        if (state == State.IDLE) setStatus(if (prefs.apiKey.isBlank()) getString(R.string.status_no_key) else getString(R.string.status_idle))
+        if (state == State.IDLE) setStatus(if (missingKey()) getString(R.string.status_no_key) else getString(R.string.status_idle))
         render()
     }
 
@@ -111,7 +111,7 @@ class VoiceImeService : InputMethodService() {
             openSettings()
             return
         }
-        if (prefs.apiKey.isBlank()) {
+        if (missingKey()) {
             setStatus(getString(R.string.status_no_key))
             openSettings()
             return
@@ -141,29 +141,37 @@ class VoiceImeService : InputMethodService() {
 
         val gen = ++generation
         // Snapshot settings on the main thread.
-        val url = prefs.transcriptionUrl
-        val key = prefs.apiKey
-        val model = prefs.transcriptionModel
-        val lang = prefs.language
+        val p = prefs.current
+        val baseUrl = p.baseUrl
+        val key = p.apiKey
+        val mode = p.mode
+        val model = p.transcriptionModel
+        val cleanupModel = p.cleanupModel
+        val lang = prefs.language.ifBlank { null }
         val cleanup = prefs.cleanupEnabled
-        val cleanupUrl = prefs.cleanupUrl
-        val cleanupKey = prefs.effectiveCleanupApiKey
-        val cleanupModel = prefs.cleanupModel
         val cleanupPrompt = prefs.cleanupPrompt
 
         worker.execute {
             val result: Result = try {
-                val raw = api.transcribe(url, key, model, audio, "audio/mp4", lang.ifBlank { null })
-                if (raw.isBlank()) {
-                    Result.Empty
-                } else if (!cleanup) {
-                    Result.Text(raw, null)
+                if (mode == TranscriptionMode.CHAT_AUDIO) {
+                    // One call does transcription (+ cleanup when enabled).
+                    val prompt = SpeechApi.audioTranscriptionPrompt(if (cleanup) cleanupPrompt else null, lang)
+                    val text = api.transcribeWithChat(Endpoints.chat(baseUrl), key, model, audio, prompt)
+                    if (text.isBlank()) Result.Empty else Result.Text(text, null)
                 } else {
-                    post(gen) { setStatus(getString(R.string.status_cleaning)) }
-                    try {
-                        Result.Text(api.cleanup(cleanupUrl, cleanupKey, cleanupModel, raw, cleanupPrompt), null)
-                    } catch (e: Exception) {
-                        Result.Text(raw, getString(R.string.status_cleanup_failed))
+                    val raw = api.transcribe(Endpoints.transcriptions(baseUrl), key, model, audio, "audio/wav", lang)
+                    if (raw.isBlank()) {
+                        Result.Empty
+                    } else if (!cleanup) {
+                        Result.Text(raw, null)
+                    } else {
+                        post(gen) { setStatus(getString(R.string.status_cleaning)) }
+                        try {
+                            val cleaned = api.cleanup(Endpoints.chat(baseUrl), key, cleanupModel, raw, cleanupPrompt)
+                            Result.Text(cleaned.ifBlank { raw }, null)
+                        } catch (e: Exception) {
+                            Result.Text(raw, getString(R.string.status_cleanup_failed))
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -201,6 +209,9 @@ class VoiceImeService : InputMethodService() {
         val needsSpace = !before.isNullOrEmpty() && !before.last().isWhitespace()
         ic.commitText(if (needsSpace) " $text" else text, 1)
     }
+
+    /** Custom (self-hosted) servers may not need a key; hosted providers always do. */
+    private fun missingKey() = prefs.provider != Provider.CUSTOM && prefs.current.apiKey.isBlank()
 
     private fun post(gen: Int, block: () -> Unit) {
         main.post { if (gen == generation) block() }

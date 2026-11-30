@@ -58,16 +58,49 @@
 
         <TextView
             style="@style/SectionHeader"
-            android:text="@string/section_transcription" />
+            android:text="@string/section_provider" />
 
-        <TextView style="@style/FieldLabel" android:text="@string/label_transcription_url" />
-        <EditText android:id="@+id/transcription_url" style="@style/Field" android:inputType="textUri" />
+        <TextView style="@style/FieldLabel" android:text="@string/label_provider" />
+        <Spinner
+            android:id="@+id/provider"
+            android:layout_width="match_parent"
+            android:layout_height="48dp" />
 
         <TextView style="@style/FieldLabel" android:text="@string/label_api_key" />
         <EditText android:id="@+id/api_key" style="@style/Field" android:inputType="textPassword" />
 
+        <TextView style="@style/FieldLabel" android:text="@string/label_base_url" />
+        <EditText android:id="@+id/base_url" style="@style/Field" android:inputType="textUri" />
+
+        <Switch
+            android:id="@+id/chat_audio"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="@string/label_chat_audio" />
+        <TextView
+            android:id="@+id/mode_help"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="12sp" />
+
         <TextView style="@style/FieldLabel" android:text="@string/label_transcription_model" />
-        <EditText android:id="@+id/transcription_model" style="@style/Field" android:inputType="text" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <EditText
+                android:id="@+id/transcription_model"
+                style="@style/Field"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:inputType="text" />
+            <Button
+                android:id="@+id/btn_pick_transcription_model"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/btn_choose" />
+        </LinearLayout>
 
         <TextView style="@style/FieldLabel" android:text="@string/label_language" />
         <EditText android:id="@+id/language" style="@style/Field" android:inputType="text" />
@@ -83,14 +116,29 @@
             android:layout_marginTop="8dp"
             android:text="@string/label_cleanup_enabled" />
 
-        <TextView style="@style/FieldLabel" android:text="@string/label_cleanup_url" />
-        <EditText android:id="@+id/cleanup_url" style="@style/Field" android:inputType="textUri" />
-
-        <TextView style="@style/FieldLabel" android:text="@string/label_cleanup_api_key" />
-        <EditText android:id="@+id/cleanup_api_key" style="@style/Field" android:inputType="textPassword" />
-
-        <TextView style="@style/FieldLabel" android:text="@string/label_cleanup_model" />
-        <EditText android:id="@+id/cleanup_model" style="@style/Field" android:inputType="text" />
+        <LinearLayout
+            android:id="@+id/cleanup_model_group"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+            <TextView style="@style/FieldLabel" android:text="@string/label_cleanup_model" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+                <EditText
+                    android:id="@+id/cleanup_model"
+                    style="@style/Field"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:inputType="text" />
+                <Button
+                    android:id="@+id/btn_pick_cleanup_model"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/btn_choose" />
+            </LinearLayout>
+        </LinearLayout>
 
         <TextView style="@style/FieldLabel" android:text="@string/label_cleanup_prompt" />
         <EditText

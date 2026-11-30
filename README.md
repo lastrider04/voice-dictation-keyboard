@@ -33,35 +33,36 @@ says so.
    keyboard-switcher icon in the navigation bar, or from Gboard's globe/keyboard key, the same
    way you'd switch between any two keyboards.
 4. Tap **3. Allow microphone**.
-5. Paste your API key (see below). Settings save automatically when you leave the screen, or
-   when you tap **Save**.
+5. Choose a **Provider**, paste its API key, and use **Choose…** to pick models (see below).
+   Settings save automatically when you leave the screen, switch provider, or tap **Save**.
 6. Try it in the "Try it here" box at the top of the settings screen.
 
 The checklist at the top of the settings screen shows ✓/✗ for each step.
 
-## Endpoints (Groq example)
+## Providers and models
 
-[Groq](https://console.groq.com/keys) has a free tier and hosts Whisper. The defaults are already
-set for Groq, so the only thing you need to enter is the API key:
+Pick a provider from the menu. It fills in the base URL and how audio is sent, and keeps its own
+key and models, so switching between providers doesn't lose anything. **Choose…** fetches the
+provider's live model list into a searchable menu. You can also type a model id by hand.
 
-| Setting | Value |
-|---|---|
-| Transcription endpoint | `https://api.groq.com/openai/v1/audio/transcriptions` |
-| API key | `gsk_...` from console.groq.com |
-| Transcription model | `whisper-large-v3-turbo` (fast) or `whisper-large-v3` (a bit more accurate) |
-| Language hint | e.g. `en`, or leave blank for auto-detect |
-| Cleanup endpoint | `https://api.groq.com/openai/v1/chat/completions` |
-| Cleanup API key | blank means it reuses the key above |
-| Cleanup model | `llama-3.3-70b-versatile` (or any chat model your endpoint serves) |
+| Provider | Key | How it transcribes | Default models |
+|---|---|---|---|
+| **Google AI Studio** | `AIza…` from [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | Sends the audio to a Gemini model, which transcribes it (and cleans it up, if on) in one request | `gemini-2.5-flash` |
+| **OpenRouter** | `sk-or-…` from [openrouter.ai/keys](https://openrouter.ai/keys) | Whisper-style `/audio/transcriptions` | `openai/whisper-large-v3`, cleanup `google/gemini-2.5-flash` |
+| Groq | `gsk_…` | Whisper-style | `whisper-large-v3-turbo`, cleanup `llama-3.3-70b-versatile` |
+| OpenAI | `sk-…` | Whisper-style | `whisper-1`, cleanup `gpt-4o-mini` |
+| Custom | optional | Whisper-style by default (toggle available) | anything your server serves |
 
-Any OpenAI-compatible server works, for example:
+Notes:
 
-- OpenAI: `https://api.openai.com/v1/audio/transcriptions` with `whisper-1` or
-  `gpt-4o-mini-transcribe`, and `https://api.openai.com/v1/chat/completions` with `gpt-4o-mini`.
-- Self-hosted (faster-whisper-server, LocalAI, etc.): point it at your server's
-  `/v1/audio/transcriptions` URL. You can leave the key blank if your server doesn't need one.
-
-Audio is sent as 16 kHz mono AAC (`.m4a`), which is about 240 KB per minute.
+- Google AI Studio doesn't host Whisper. Gemini listens to the audio directly through Google's
+  OpenAI-compatible endpoint (`…/v1beta/openai/chat/completions`, sent as `input_audio`). For the
+  lowest latency, pick a `flash` or `flash-lite` model.
+- On OpenRouter, the transcription **Choose…** menu shows only speech-to-text models (Whisper,
+  gpt-4o-transcribe and so on). The cleanup menu shows chat models.
+- **Send audio to a chat model** is the switch between the two modes. Turn it on for any
+  OpenAI-compatible chat model that accepts audio input.
+- Audio is recorded as 16 kHz mono WAV, about 1.9 MB per minute, with a 5-minute cap.
 
 You can edit the cleanup prompt in settings. **Reset prompt** restores the default, which fixes
 punctuation, capitalization and filler words, keeps your meaning, and returns only the cleaned
@@ -87,6 +88,7 @@ echo "sdk.dir=$HOME/Android/Sdk" > local.properties
 ./gradlew testDebugUnitTest      # JVM unit tests for the API client
 ./gradlew assembleDebug          # -> app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/debug/app-debug.apk
+# wireless: adb connect <phone-ip>:<port> first (Developer options → Wireless debugging)
 ```
 
 You can also open the folder in Android Studio and press Run.
@@ -98,10 +100,12 @@ Everything is in the single module `:app`, package `com.moj.voicekeyboard`:
 | File | What it does |
 |---|---|
 | `VoiceImeService.kt` | The `InputMethodService`: keyboard UI and the record → transcribe → clean up → `commitText` flow |
-| `Recorder.kt` | `MediaRecorder` wrapper that writes `.m4a` and auto-stops on silence |
-| `SpeechApi.kt` | Pure Kotlin + OkHttp client for `/audio/transcriptions` and `/chat/completions` |
-| `Prefs.kt` | Settings, with the Groq defaults |
-| `SettingsActivity.kt` | Setup checklist and settings form |
-| `app/src/test/.../SpeechApiTest.kt` | Request and response tests against MockWebServer |
+| `Recorder.kt` | `AudioRecord` → WAV, auto-stops on silence |
+| `SpeechApi.kt` | Pure Kotlin + OkHttp client: Whisper-style upload, audio-in-chat, cleanup, `/models` |
+| `Provider.kt` | Provider presets (base URL, mode, default models) and endpoint paths |
+| `ModelCatalog.kt` | Narrows `/models` listings for the transcription and cleanup pickers |
+| `Prefs.kt` | Settings, kept separately for each provider |
+| `SettingsActivity.kt` | Setup checklist, provider menu, model pickers |
+| `app/src/test/…` | Request and response tests against MockWebServer, plus model-filter tests |
 
 Dependencies: OkHttp. JSON uses Android's built-in `org.json`, so there's no serialization library.

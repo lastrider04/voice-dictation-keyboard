@@ -21,7 +21,7 @@ class SpeechApiTest {
     @Before
     fun setUp() {
         server = MockWebServer().apply { start() }
-        audio = File.createTempFile("dictation", ".m4a").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        audio = File.createTempFile("dictation", ".wav").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
     }
 
     @After
@@ -53,7 +53,7 @@ class SpeechApiTest {
         assertTrue(body.contains("whisper-large-v3"))
         assertTrue(body.contains("name=\"language\""))
         assertTrue(body.contains("name=\"file\"; filename=\"${audio.name}\""))
-        assertTrue(body.contains("Content-Type: audio/mp4"))
+        assertTrue(body.contains("Content-Type: audio/wav"))
     }
 
     @Test
@@ -119,5 +119,57 @@ class SpeechApiTest {
         } catch (e: ApiException) {
             // expected
         }
+    }
+
+    @Test
+    fun transcribeWithChat_sendsBase64WavAndPrompt() {
+        server.enqueue(MockResponse().setBody("""{"choices":[{"message":{"role":"assistant","content":"Hi there."}}]}"""))
+
+        val prompt = SpeechApi.audioTranscriptionPrompt(cleanupPrompt = "CLEAN", language = "en")
+        val out = api.transcribeWithChat(server.url("/v1beta/openai/chat/completions").toString(), "AIza-k", "gemini-2.5-flash", audio, prompt)
+
+        assertEquals("Hi there.", out)
+        val req = server.takeRequest()
+        assertEquals("/v1beta/openai/chat/completions", req.path)
+        assertEquals("Bearer AIza-k", req.getHeader("Authorization"))
+        val json = JSONObject(req.body.readUtf8())
+        assertEquals("gemini-2.5-flash", json.getString("model"))
+        val parts = json.getJSONArray("messages").getJSONObject(0).getJSONArray("content")
+        assertEquals("text", parts.getJSONObject(0).getString("type"))
+        assertTrue(parts.getJSONObject(0).getString("text").contains("CLEAN"))
+        assertTrue(parts.getJSONObject(0).getString("text").contains("'en'"))
+        val audioPart = parts.getJSONObject(1).getJSONObject("input_audio")
+        assertEquals("wav", audioPart.getString("format"))
+        assertEquals("AQIDBA==", audioPart.getString("data")) // bytes 1,2,3,4
+    }
+
+    @Test
+    fun audioTranscriptionPrompt_withoutCleanupAsksForVerbatim() {
+        val p = SpeechApi.audioTranscriptionPrompt(null, null)
+        assertTrue(p.contains("verbatim"))
+        assertFalse(p.contains("language is likely"))
+    }
+
+    @Test
+    fun parseChatCompletion_nullContentIsEmpty() {
+        assertEquals("", SpeechApi.parseChatCompletion("""{"choices":[{"message":{"role":"assistant","content":null}}]}"""))
+    }
+
+    @Test
+    fun googleErrorListBodyIsSurfaced() {
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""[{"error":{"code":400,"message":"API key not valid."}}]"""))
+        try {
+            api.cleanup(server.url("/c").toString(), "k", "m", "t")
+            fail("expected ApiException")
+        } catch (e: ApiException) {
+            assertTrue(e.message!!.contains("API key not valid."))
+        }
+    }
+
+    @Test
+    fun listModels_parsesAndStripsGooglePrefix() {
+        server.enqueue(MockResponse().setBody("""{"object":"list","data":[{"id":"models/gemini-2.5-flash"},{"id":"models/embedding-001"},{"id":"models/gemini-2.5-flash"}]}"""))
+        val ids = api.listModels(server.url("/models").toString(), "k")
+        assertEquals(listOf("embedding-001", "gemini-2.5-flash"), ids)
     }
 }

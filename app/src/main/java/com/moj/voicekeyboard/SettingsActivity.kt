@@ -2,47 +2,65 @@ package com.moj.voicekeyboard
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.View
 import android.view.inputmethod.InputMethodManager
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CompoundButton
 import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 
 /**
- * Setup + settings: enable/select the keyboard, grant mic permission, and edit endpoints.
- * Values are saved when you tap Save and whenever the screen is left.
+ * Setup + settings: enable/select the keyboard, grant mic permission, pick a provider, key and models.
+ * Values are saved when you tap Save, when you switch provider, and whenever the screen is left.
  */
 class SettingsActivity : Activity() {
 
     private lateinit var prefs: Prefs
-    private lateinit var transcriptionUrl: EditText
+    private val api = SpeechApi()
+
+    private lateinit var providerSpinner: Spinner
     private lateinit var apiKey: EditText
+    private lateinit var baseUrl: EditText
+    private lateinit var chatAudio: CompoundButton
+    private lateinit var modeHelp: TextView
     private lateinit var transcriptionModel: EditText
     private lateinit var language: EditText
     private lateinit var cleanupEnabled: CompoundButton
-    private lateinit var cleanupUrl: EditText
-    private lateinit var cleanupApiKey: EditText
+    private lateinit var cleanupModelGroup: View
     private lateinit var cleanupModel: EditText
     private lateinit var cleanupPrompt: EditText
     private lateinit var setupStatus: TextView
+
+    /** Provider whose values are currently shown in the form. */
+    private lateinit var shown: Provider
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
         prefs = Prefs(this)
 
-        transcriptionUrl = findViewById(R.id.transcription_url)
+        providerSpinner = findViewById(R.id.provider)
         apiKey = findViewById(R.id.api_key)
+        baseUrl = findViewById(R.id.base_url)
+        chatAudio = findViewById(R.id.chat_audio)
+        modeHelp = findViewById(R.id.mode_help)
         transcriptionModel = findViewById(R.id.transcription_model)
         language = findViewById(R.id.language)
         cleanupEnabled = findViewById(R.id.cleanup_enabled)
-        cleanupUrl = findViewById(R.id.cleanup_url)
-        cleanupApiKey = findViewById(R.id.cleanup_api_key)
+        cleanupModelGroup = findViewById(R.id.cleanup_model_group)
         cleanupModel = findViewById(R.id.cleanup_model)
         cleanupPrompt = findViewById(R.id.cleanup_prompt)
         setupStatus = findViewById(R.id.setup_status)
@@ -63,8 +81,37 @@ class SettingsActivity : Activity() {
         findViewById<Button>(R.id.btn_reset_prompt).setOnClickListener {
             cleanupPrompt.setText(SpeechApi.DEFAULT_CLEANUP_PROMPT)
         }
+        findViewById<Button>(R.id.btn_pick_transcription_model).setOnClickListener {
+            pickModel(it as Button, transcriptionModel, ModelCatalog.Purpose.TRANSCRIPTION)
+        }
+        findViewById<Button>(R.id.btn_pick_cleanup_model).setOnClickListener {
+            pickModel(it as Button, cleanupModel, ModelCatalog.Purpose.CLEANUP)
+        }
+        chatAudio.setOnCheckedChangeListener { _, _ -> updateModeViews() }
 
-        load()
+        providerSpinner.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item, Provider.entries.map { it.label },
+        )
+        shown = prefs.provider
+        providerSpinner.setSelection(shown.ordinal)
+        providerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val chosen = Provider.entries[position]
+                if (chosen == shown) return
+                saveProviderFields(shown)
+                shown = chosen
+                prefs.provider = chosen
+                loadProviderFields(chosen)
+                updateSetupStatus()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
+        loadProviderFields(shown)
+        language.setText(prefs.language)
+        cleanupEnabled.isChecked = prefs.cleanupEnabled
+        cleanupPrompt.setText(prefs.cleanupPrompt)
     }
 
     override fun onResume() {
@@ -87,28 +134,100 @@ class SettingsActivity : Activity() {
         updateSetupStatus()
     }
 
-    private fun load() {
-        transcriptionUrl.setText(prefs.transcriptionUrl)
-        apiKey.setText(prefs.apiKey)
-        transcriptionModel.setText(prefs.transcriptionModel)
-        language.setText(prefs.language)
-        cleanupEnabled.isChecked = prefs.cleanupEnabled
-        cleanupUrl.setText(prefs.cleanupUrl)
-        cleanupApiKey.setText(prefs.cleanupApiKey)
-        cleanupModel.setText(prefs.cleanupModel)
-        cleanupPrompt.setText(prefs.cleanupPrompt)
+    private fun loadProviderFields(p: Provider) {
+        val s = prefs.settingsFor(p)
+        apiKey.setText(s.apiKey)
+        apiKey.hint = p.keyHint
+        baseUrl.setText(s.baseUrl)
+        chatAudio.isChecked = s.mode == TranscriptionMode.CHAT_AUDIO
+        transcriptionModel.setText(s.transcriptionModel)
+        cleanupModel.setText(s.cleanupModel)
+        updateModeViews()
+    }
+
+    private fun saveProviderFields(p: Provider) {
+        val s = prefs.settingsFor(p)
+        s.apiKey = apiKey.text.toString()
+        s.baseUrl = baseUrl.text.toString()
+        s.mode = currentMode()
+        s.transcriptionModel = transcriptionModel.text.toString()
+        s.cleanupModel = cleanupModel.text.toString()
     }
 
     private fun save() {
-        prefs.transcriptionUrl = transcriptionUrl.text.toString()
-        prefs.apiKey = apiKey.text.toString()
-        prefs.transcriptionModel = transcriptionModel.text.toString()
+        prefs.provider = shown
+        saveProviderFields(shown)
         prefs.language = language.text.toString()
         prefs.cleanupEnabled = cleanupEnabled.isChecked
-        prefs.cleanupUrl = cleanupUrl.text.toString()
-        prefs.cleanupApiKey = cleanupApiKey.text.toString()
-        prefs.cleanupModel = cleanupModel.text.toString()
         prefs.cleanupPrompt = cleanupPrompt.text.toString()
+    }
+
+    private fun currentMode() = if (chatAudio.isChecked) TranscriptionMode.CHAT_AUDIO else TranscriptionMode.WHISPER
+
+    private fun updateModeViews() {
+        val chat = chatAudio.isChecked
+        modeHelp.setText(if (chat) R.string.mode_help_chat else R.string.mode_help_whisper)
+        // In chat-audio mode the transcription model also does the cleanup.
+        cleanupModelGroup.visibility = if (chat) View.GONE else View.VISIBLE
+    }
+
+    /** Fetches the provider's model list in the background and shows a filterable picker. */
+    private fun pickModel(button: Button, target: EditText, purpose: ModelCatalog.Purpose) {
+        val key = apiKey.text.toString().trim()
+        if (key.isEmpty() && shown != Provider.CUSTOM && shown != Provider.OPENROUTER) {
+            Toast.makeText(this, R.string.need_key_for_models, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val provider = shown
+        val mode = currentMode()
+        val url = ModelCatalog.listUrl(provider, baseUrl.text.toString(), mode, purpose)
+        button.isEnabled = false
+        Toast.makeText(this, R.string.loading_models, Toast.LENGTH_SHORT).show()
+        Thread {
+            val result = runCatching { ModelCatalog.filter(provider, mode, api.listModels(url, key), purpose) }
+            runOnUiThread {
+                button.isEnabled = true
+                if (isFinishing || isDestroyed || provider != shown) return@runOnUiThread
+                result
+                    .onSuccess { showModelDialog(it, target) }
+                    .onFailure {
+                        val msg = getString(R.string.models_failed, it.message ?: it.javaClass.simpleName)
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    }
+            }
+        }.start()
+    }
+
+    private fun showModelDialog(models: List<String>, target: EditText) {
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, models.toMutableList())
+        val filter = EditText(this).apply {
+            hint = getString(R.string.filter_models)
+            isSingleLine = true
+            addTextChangedListener(object : TextWatcher {
+                override fun afterTextChanged(s: Editable?) = adapter.filter.filter(s)
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+            })
+        }
+        val list = ListView(this).apply { this.adapter = adapter }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+            addView(filter)
+            addView(list, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, pad * 22))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.pick_model)
+            .setView(content)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        list.setOnItemClickListener { _, _, position, _ ->
+            target.setText(adapter.getItem(position))
+            save()
+            dialog.dismiss()
+        }
+        dialog.show()
     }
 
     private fun updateSetupStatus() {
@@ -117,7 +236,7 @@ class SettingsActivity : Activity() {
         val selected = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
             ?.startsWith("$packageName/") == true
         val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        val key = prefs.apiKey.isNotBlank() || apiKey.text.isNotBlank()
+        val key = shown == Provider.CUSTOM || apiKey.text.isNotBlank()
         fun mark(ok: Boolean) = if (ok) "✓" else "✗"
         setupStatus.text = getString(
             R.string.setup_status,

@@ -29,17 +29,25 @@
     <string name="btn_permission">3. Allow microphone</string>
     <string name="try_it_hint">Try it here: tap, switch to Voice Dictation, speak</string>
 
-    <string name="section_transcription">Transcription</string>
-    <string name="label_transcription_url">Endpoint URL (OpenAI-compatible /audio/transcriptions)</string>
+    <string name="section_provider">Provider &amp; models</string>
+    <string name="label_provider">Provider</string>
     <string name="label_api_key">API key</string>
-    <string name="label_transcription_model">Model</string>
+    <string name="label_base_url">Base URL (OpenAI-compatible, ends in /v1 or similar)</string>
+    <string name="label_chat_audio">Send audio to a chat model (Gemini-style)</string>
+    <string name="mode_help_chat">Audio goes to the chat model below, which transcribes it (and cleans it up, if on) in one request.</string>
+    <string name="mode_help_whisper">Audio is uploaded to a Whisper-style /audio/transcriptions endpoint.</string>
+    <string name="label_transcription_model">Transcription model</string>
     <string name="label_language">Language hint (e.g. en; blank = auto)</string>
+    <string name="btn_choose">Choose…</string>
+    <string name="loading_models">Loading models…</string>
+    <string name="pick_model">Choose a model</string>
+    <string name="filter_models">Filter</string>
+    <string name="models_failed">Could not load models: %1$s</string>
+    <string name="need_key_for_models">Enter the API key first</string>
 
     <string name="section_cleanup">Cleanup (LLM rewrite)</string>
     <string name="label_cleanup_enabled">Clean up transcripts by default</string>
-    <string name="label_cleanup_url">Endpoint URL (OpenAI-compatible /chat/completions)</string>
-    <string name="label_cleanup_api_key">API key (blank = same as above)</string>
-    <string name="label_cleanup_model">Model</string>
+    <string name="label_cleanup_model">Cleanup model</string>
     <string name="label_cleanup_prompt">Cleanup prompt</string>
     <string name="btn_reset_prompt">Reset prompt</string>
 

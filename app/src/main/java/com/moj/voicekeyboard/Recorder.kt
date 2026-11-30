@@ -1,73 +1,118 @@
 package com.moj.voicekeyboard
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.media.AudioFormat
+import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import java.io.File
+import java.io.RandomAccessFile
+import kotlin.math.abs
 
 /**
- * Records mic audio to an AAC/.m4a file (small uploads, accepted by Whisper endpoints).
- * Polls amplitude to auto-stop after a stretch of silence that follows speech,
- * and enforces a hard maximum length.
+ * Records 16 kHz mono 16-bit PCM to a .wav file. WAV is accepted by every Whisper-style endpoint
+ * and by Gemini's `input_audio` (≈1.9 MB per minute).
+ * Auto-stops after a stretch of silence that follows speech, and enforces a hard maximum length.
  */
 class Recorder(private val context: Context) {
 
-    private var recorder: MediaRecorder? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    @Volatile private var running = false
+    private var thread: Thread? = null
     private var file: File? = null
-    private val handler = Handler(Looper.getMainLooper())
-    private var heardSpeech = false
-    private var quietSinceMs = 0L
-    private var startedAtMs = 0L
-    private var onAutoStop: (() -> Unit)? = null
+    private var dataBytes = 0L
+    private var failed = false
 
-    val isRecording: Boolean get() = recorder != null
+    val isRecording: Boolean get() = thread != null
 
-    /** Starts recording. [onAutoStop] fires (on main thread) when silence/max-length is reached. */
+    /**
+     * Starts recording. [onAutoStop] fires on the main thread when silence/max-length is reached;
+     * the caller should then call [stop].
+     */
+    @SuppressLint("MissingPermission") // checked by the caller before starting
     fun start(onAutoStop: () -> Unit) {
-        check(recorder == null) { "Already recording" }
-        val out = File(context.cacheDir, "dictation.m4a").also { it.delete() }
-        val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
+        check(thread == null) { "Already recording" }
+        val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        if (minBuf <= 0) throw IllegalStateException("Unsupported audio format")
+        val bufSize = maxOf(minBuf, SAMPLE_RATE / 5 * 2) // ≥200 ms
+        val record = AudioRecord(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize,
+        )
+        if (record.state != AudioRecord.STATE_INITIALIZED) {
+            record.release()
+            throw IllegalStateException("Microphone unavailable")
+        }
+        val out = File(context.cacheDir, "dictation.wav").also { it.delete() }
+        val raf = RandomAccessFile(out, "rw")
+        raf.write(ByteArray(WAV_HEADER_SIZE)) // placeholder, filled in on stop
         try {
-            r.setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
-            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            r.setAudioChannels(1)
-            r.setAudioSamplingRate(16_000)
-            r.setAudioEncodingBitRate(32_000)
-            r.setOutputFile(out.absolutePath)
-            r.prepare()
-            r.start()
+            record.startRecording()
         } catch (e: Exception) {
-            r.release()
+            raf.close(); record.release()
             throw e
         }
-        recorder = r
+
         file = out
-        this.onAutoStop = onAutoStop
-        heardSpeech = false
-        startedAtMs = now()
-        quietSinceMs = startedAtMs
-        handler.postDelayed(poll, POLL_MS)
+        dataBytes = 0
+        failed = false
+        running = true
+        thread = Thread({ loop(record, raf, onAutoStop) }, "recorder").apply { start() }
     }
 
-    /** Stops recording and returns the audio file, or null if nothing usable was recorded. */
-    fun stop(): File? {
-        handler.removeCallbacks(poll)
-        val r = recorder ?: return null
-        recorder = null
-        onAutoStop = null
-        val ok = try {
-            r.stop(); true
-        } catch (e: RuntimeException) {
-            false // stop() throws if no valid audio was captured (e.g. stopped instantly)
+    private fun loop(record: AudioRecord, raf: RandomAccessFile, onAutoStop: () -> Unit) {
+        val buf = ShortArray(SAMPLE_RATE / 10) // 100 ms
+        val bytes = ByteArray(buf.size * 2)
+        var heardSpeech = false
+        var quietMs = 0L
+        var totalMs = 0L
+        var autoStopSent = false
+        try {
+            while (running) {
+                val n = record.read(buf, 0, buf.size)
+                if (n < 0) { failed = true; break }
+                if (n == 0) continue
+                var peak = 0
+                for (i in 0 until n) {
+                    val s = buf[i].toInt()
+                    peak = maxOf(peak, abs(s))
+                    bytes[2 * i] = (s and 0xFF).toByte()
+                    bytes[2 * i + 1] = (s shr 8 and 0xFF).toByte()
+                }
+                raf.write(bytes, 0, n * 2)
+                dataBytes += n * 2
+
+                val chunkMs = n * 1000L / SAMPLE_RATE
+                totalMs += chunkMs
+                if (peak > SPEECH_PEAK) { heardSpeech = true; quietMs = 0 } else quietMs += chunkMs
+                if (!autoStopSent && ((heardSpeech && quietMs > SILENCE_STOP_MS) || totalMs > MAX_RECORDING_MS)) {
+                    autoStopSent = true
+                    main.post(onAutoStop)
+                }
+            }
+        } catch (e: Exception) {
+            failed = true
         } finally {
-            r.release()
+            try { record.stop() } catch (_: Exception) {}
+            record.release()
+            try { writeHeader(raf, dataBytes) } catch (_: Exception) { failed = true }
+            raf.close()
         }
+    }
+
+    /** Stops recording and returns the WAV file, or null if nothing usable was recorded. */
+    fun stop(): File? {
+        val t = thread ?: return null
+        running = false
+        t.join(2_000)
+        thread = null
         val f = file
         file = null
-        return if (ok && f != null && f.length() > 0) f else null
+        val minBytes = SAMPLE_RATE * 2 * MIN_RECORDING_MS / 1000
+        return if (!failed && f != null && dataBytes >= minBytes) f else { f?.delete(); null }
     }
 
     /** Stops and discards. */
@@ -75,31 +120,23 @@ class Recorder(private val context: Context) {
         stop()?.delete()
     }
 
-    private val poll = object : Runnable {
-        override fun run() {
-            val r = recorder ?: return
-            val amp = try { r.maxAmplitude } catch (e: Exception) { 0 }
-            val t = now()
-            if (amp > SPEECH_AMPLITUDE) {
-                heardSpeech = true
-                quietSinceMs = t
-            }
-            val silenceDone = heardSpeech && t - quietSinceMs > SILENCE_STOP_MS
-            val tooLong = t - startedAtMs > MAX_RECORDING_MS
-            if (silenceDone || tooLong) {
-                onAutoStop?.invoke()
-            } else {
-                handler.postDelayed(this, POLL_MS)
-            }
-        }
+    private fun writeHeader(raf: RandomAccessFile, dataLen: Long) {
+        val byteRate = SAMPLE_RATE * 2
+        val h = java.nio.ByteBuffer.allocate(WAV_HEADER_SIZE).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        h.put("RIFF".toByteArray()); h.putInt((36 + dataLen).toInt()); h.put("WAVE".toByteArray())
+        h.put("fmt ".toByteArray()); h.putInt(16); h.putShort(1); h.putShort(1)
+        h.putInt(SAMPLE_RATE); h.putInt(byteRate); h.putShort(2); h.putShort(16)
+        h.put("data".toByteArray()); h.putInt(dataLen.toInt())
+        raf.seek(0)
+        raf.write(h.array())
     }
 
-    private fun now() = System.currentTimeMillis()
-
     companion object {
-        private const val POLL_MS = 150L
-        private const val SPEECH_AMPLITUDE = 2_000 // MediaRecorder.maxAmplitude range is 0..32767
+        private const val SAMPLE_RATE = 16_000
+        private const val WAV_HEADER_SIZE = 44
+        private const val SPEECH_PEAK = 2_000 // of 32767
         private const val SILENCE_STOP_MS = 2_500L
         private const val MAX_RECORDING_MS = 5 * 60_000L
+        private const val MIN_RECORDING_MS = 300
     }
 }
