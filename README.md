@@ -23,6 +23,41 @@ The keyboard has:
 If cleanup fails (network or model error), the raw transcript is inserted and the status line
 says so.
 
+## Floating mic (no keyboard switching)
+
+Turn on **Voice Keyboard floating mic** in Android's Accessibility settings (button 4 on the
+settings screen). A mic bubble then appears at the screen edge whenever a text field is focused
+in any app. Tap it to record, tap again (or stop talking) and the text is inserted at the
+cursor. Your normal keyboard stays up the whole time. Drag the bubble up or down to move it.
+
+- It ignores password fields, and it hides while the Voice Dictation keyboard is active.
+- Text is inserted through the accessibility "set text" action. For editors that don't support
+  that (some web editors), it falls back to pasting and then restores your clipboard.
+- Android shows a strong warning when you enable any accessibility service. The service only
+  reads the focused text field, to insert at the cursor, and sends audio only to your
+  configured endpoint.
+
+## Spoken punctuation and formatting
+
+- **Cleanup on:** the LLM interprets "full stop", "comma", "question mark", "new line",
+  "new paragraph", "scratch that", and formatting requests such as "put those last three
+  words in bold", "make that italic" or "bullet points: …". It uses context to decide
+  whether you meant a command or the words themselves, so "the traffic came to a full stop"
+  stays as written. The fixed rules for this are always added after your editable cleanup
+  prompt.
+- **Cleanup off:** a simple local converter handles the punctuation and line-break commands.
+  It's on by default and can be turned off in settings. It has no context, so it always
+  treats them as commands.
+- **Formatting output** (setting "Formatting in apps", default *Auto*):
+  - Most apps get real **bold**, *italic* and ~~strikethrough~~ text, where the text field
+    supports it. Plain fields just get the text.
+  - WhatsApp and Signal get `*bold*`, `_italic_` and `~strike~` markers.
+  - Telegram, Slack, Discord and Obsidian get Markdown.
+  - Bullets become `•` lines.
+- With Google (Gemini), leave **Cleanup model** blank to have the transcription model do
+  everything in one request (fastest). Set a Gemini Flash model there if formatting
+  commands aren't followed reliably.
+
 ## Setup on the phone
 
 1. Install the APK and open **Voice Keyboard**.
@@ -47,8 +82,8 @@ provider's live model list into a searchable menu. You can also type a model id 
 
 | Provider | Key | How it transcribes | Default models |
 |---|---|---|---|
-| **Google AI Studio** | `AIza…` from [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | Sends the audio to a Gemini model, which transcribes it (and cleans it up, if on) in one request | `gemini-2.5-flash` |
-| **OpenRouter** | `sk-or-…` from [openrouter.ai/keys](https://openrouter.ai/keys) | Whisper-style `/audio/transcriptions` | `openai/whisper-large-v3`, cleanup `google/gemini-2.5-flash` |
+| **Google AI Studio** | `AIza…` from [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | Sends the audio to a Gemini model, which transcribes it (and cleans it up, if on) in one request | `gemini-3.5-transcribe`, cleanup blank (same model) |
+| **OpenRouter** | `sk-or-…` from [openrouter.ai/keys](https://openrouter.ai/keys) | Whisper-style `/audio/transcriptions` | `openai/whisper-large-v3`; choose a cleanup chat model |
 | Groq | `gsk_…` | Whisper-style | `whisper-large-v3-turbo`, cleanup `llama-3.3-70b-versatile` |
 | OpenAI | `sk-…` | Whisper-style | `whisper-1`, cleanup `gpt-4o-mini` |
 | Custom | optional | Whisper-style by default (toggle available) | anything your server serves |
@@ -100,6 +135,10 @@ Everything is in the single module `:app`, package `com.moj.voicekeyboard`:
 | File | What it does |
 |---|---|
 | `VoiceImeService.kt` | The `InputMethodService`: keyboard UI and the record → transcribe → clean up → `commitText` flow |
+| `OverlayService.kt` | Accessibility service: floating mic bubble that inserts into the focused field |
+| `Dictation.kt` | Shared pipeline: audio → transcript → cleanup → formatting for the target app |
+| `SpokenCommands.kt` | Local "full stop" / "new line" conversion for when cleanup is off |
+| `Markup.kt` | Bold/italic/strike/bullet markup → rich text, Markdown, WhatsApp style or plain |
 | `Recorder.kt` | `AudioRecord` → WAV, auto-stops on silence |
 | `SpeechApi.kt` | Pure Kotlin + OkHttp client: Whisper-style upload, audio-in-chat, cleanup, `/models` |
 | `Provider.kt` | Provider presets (base URL, mode, default models) and endpoint paths |

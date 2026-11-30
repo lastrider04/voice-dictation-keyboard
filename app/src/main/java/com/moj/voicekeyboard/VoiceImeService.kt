@@ -10,11 +10,11 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.CompoundButton
 import android.widget.ImageButton
 import android.widget.TextView
-import java.io.File
 import java.util.concurrent.Executors
 
 /**
@@ -27,7 +27,7 @@ class VoiceImeService : InputMethodService() {
 
     private lateinit var prefs: Prefs
     private lateinit var recorder: Recorder
-    private val api = SpeechApi()
+    private val dictation = Dictation()
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
@@ -60,11 +60,15 @@ class VoiceImeService : InputMethodService() {
         v.findViewById<View>(R.id.enter).setOnClickListener { sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER) }
         v.findViewById<View>(R.id.settings).setOnClickListener { openSettings() }
         if (Build.VERSION.SDK_INT >= 35) {
-            // Edge-to-edge (targetSdk 35): keep keys clear of the navigation bar.
+            // Edge-to-edge (targetSdk 35): keep keys clear of the navigation bar and the
+            // system's IME buttons (hide-keyboard chevron, keyboard switcher) drawn in it.
             val basePadding = v.paddingBottom
             v.setOnApplyWindowInsetsListener { view, insets ->
-                val nav = insets.getInsets(WindowInsets.Type.navigationBars()).bottom
-                view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, basePadding + nav)
+                val bottom = maxOf(
+                    insets.getInsets(WindowInsets.Type.navigationBars()).bottom,
+                    insets.getInsets(WindowInsets.Type.tappableElement()).bottom,
+                )
+                view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, basePadding + bottom)
                 insets
             }
         }
@@ -72,7 +76,7 @@ class VoiceImeService : InputMethodService() {
         return v
     }
 
-    override fun onStartInputView(info: android.view.inputmethod.EditorInfo?, restarting: Boolean) {
+    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         cleanupToggle?.isChecked = prefs.cleanupEnabled
         if (state == State.IDLE) setStatus(if (missingKey()) getString(R.string.status_no_key) else getString(R.string.status_idle))
@@ -136,78 +140,43 @@ class VoiceImeService : InputMethodService() {
             return
         }
         state = State.WORKING
-        setStatus(getString(R.string.status_transcribing))
         render()
 
         val gen = ++generation
-        // Snapshot settings on the main thread.
-        val p = prefs.current
-        val baseUrl = p.baseUrl
-        val key = p.apiKey
-        val mode = p.mode
-        val model = p.transcriptionModel
-        val cleanupModel = p.cleanupModel
-        val lang = prefs.language.ifBlank { null }
-        val cleanup = prefs.cleanupEnabled
-        val cleanupPrompt = prefs.cleanupPrompt
-
+        val config = Dictation.Config.from(prefs) // snapshot on the main thread
         worker.execute {
-            val result: Result = try {
-                if (mode == TranscriptionMode.CHAT_AUDIO) {
-                    // One call does transcription (+ cleanup when enabled).
-                    val prompt = SpeechApi.audioTranscriptionPrompt(if (cleanup) cleanupPrompt else null, lang)
-                    val text = api.transcribeWithChat(Endpoints.chat(baseUrl), key, model, audio, prompt)
-                    if (text.isBlank()) Result.Empty else Result.Text(text, null)
-                } else {
-                    val raw = api.transcribe(Endpoints.transcriptions(baseUrl), key, model, audio, "audio/wav", lang)
-                    if (raw.isBlank()) {
-                        Result.Empty
-                    } else if (!cleanup) {
-                        Result.Text(raw, null)
-                    } else {
-                        post(gen) { setStatus(getString(R.string.status_cleaning)) }
-                        try {
-                            val cleaned = api.cleanup(Endpoints.chat(baseUrl), key, cleanupModel, raw, cleanupPrompt)
-                            Result.Text(cleaned.ifBlank { raw }, null)
-                        } catch (e: Exception) {
-                            Result.Text(raw, getString(R.string.status_cleanup_failed))
-                        }
+            val result = try {
+                dictation.process(this, audio, config) { stage ->
+                    post(gen) {
+                        setStatus(getString(if (stage == Dictation.Stage.CLEANING) R.string.status_cleaning else R.string.status_transcribing))
                     }
                 }
-            } catch (e: Exception) {
-                Result.Error(e.message ?: e.javaClass.simpleName)
             } finally {
-                deleteQuietly(audio)
+                audio.delete()
             }
             post(gen) { finish(result) }
         }
     }
 
-    private sealed interface Result {
-        data class Text(val text: String, val warning: String?) : Result
-        data object Empty : Result
-        data class Error(val message: String) : Result
-    }
-
-    private fun finish(result: Result) {
+    private fun finish(result: Dictation.Result) {
         state = State.IDLE
         when (result) {
-            is Result.Text -> {
+            is Dictation.Result.Text -> {
                 insert(result.text)
                 setStatus(result.warning ?: getString(R.string.status_idle))
             }
-            Result.Empty -> setStatus(getString(R.string.status_nothing_heard))
-            is Result.Error -> setStatus(result.message)
+            Dictation.Result.Empty -> setStatus(getString(R.string.status_nothing_heard))
+            is Dictation.Result.Error -> setStatus(result.message)
         }
         render()
     }
 
-    /** Commits [text] at the cursor, adding a separating space if needed. */
+    /** Commits [text] at the cursor, formatted for the target app, adding a separating space if needed. */
     private fun insert(text: String) {
         val ic = currentInputConnection ?: return
+        val rendered = Dictation.render(text, prefs.formatStyle, currentInputEditorInfo?.packageName)
         val before = ic.getTextBeforeCursor(1, 0)
-        val needsSpace = !before.isNullOrEmpty() && !before.last().isWhitespace()
-        ic.commitText(if (needsSpace) " $text" else text, 1)
+        ic.commitText(if (Dictation.needsLeadingSpace(before, rendered)) android.text.TextUtils.concat(" ", rendered) else rendered, 1)
     }
 
     /** Custom (self-hosted) servers may not need a key; hosted providers always do. */
@@ -241,9 +210,5 @@ class VoiceImeService : InputMethodService() {
         mic.alpha = if (state == State.WORKING) 0.5f else 1f
         mic.setImageResource(if (state == State.RECORDING) R.drawable.ic_stop else R.drawable.ic_mic)
         mic.contentDescription = getString(if (state == State.RECORDING) R.string.stop else R.string.dictate)
-    }
-
-    private fun deleteQuietly(f: File) {
-        try { f.delete() } catch (_: Exception) {}
     }
 }

@@ -46,6 +46,18 @@
             android:layout_height="wrap_content"
             android:text="@string/btn_permission" />
 
+        <Button
+            android:id="@+id/btn_overlay"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/btn_overlay" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/overlay_help"
+            android:textSize="12sp" />
+
         <EditText
             android:id="@+id/try_it"
             android:layout_width="match_parent"
@@ -105,6 +117,13 @@
         <TextView style="@style/FieldLabel" android:text="@string/label_language" />
         <EditText android:id="@+id/language" style="@style/Field" android:inputType="text" />
 
+        <Switch
+            android:id="@+id/spoken_commands"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="@string/label_spoken_commands" />
+
         <TextView
             style="@style/SectionHeader"
             android:text="@string/section_cleanup" />
@@ -115,6 +134,13 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:text="@string/label_cleanup_enabled" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="@string/cleanup_help"
+            android:textSize="12sp" />
 
         <LinearLayout
             android:id="@+id/cleanup_model_group"
@@ -138,7 +164,19 @@
                     android:layout_height="wrap_content"
                     android:text="@string/btn_choose" />
             </LinearLayout>
+            <TextView
+                android:id="@+id/cleanup_model_help"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/cleanup_model_help_chat"
+                android:textSize="12sp" />
         </LinearLayout>
+
+        <TextView style="@style/FieldLabel" android:text="@string/label_format_style" />
+        <Spinner
+            android:id="@+id/format_style"
+            android:layout_width="match_parent"
+            android:layout_height="48dp" />
 
         <TextView style="@style/FieldLabel" android:text="@string/label_cleanup_prompt" />
         <EditText

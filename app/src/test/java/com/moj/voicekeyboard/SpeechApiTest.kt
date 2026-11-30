@@ -106,9 +106,11 @@ class SpeechApiTest {
         assertEquals("llama", json.getString("model"))
         val messages = json.getJSONArray("messages")
         assertEquals("system", messages.getJSONObject(0).getString("role"))
-        assertEquals("PROMPT", messages.getJSONObject(0).getString("content"))
+        val system = messages.getJSONObject(0).getString("content")
+        assertTrue(system.contains("PROMPT"))
+        assertTrue(system.contains("full stop")) // dictation rules always appended
         assertEquals("user", messages.getJSONObject(1).getString("role"))
-        assertEquals("um hello world", messages.getJSONObject(1).getString("content"))
+        assertEquals("<dictation>\num hello world\n</dictation>", messages.getJSONObject(1).getString("content"))
     }
 
     @Test
@@ -125,7 +127,7 @@ class SpeechApiTest {
     fun transcribeWithChat_sendsBase64WavAndPrompt() {
         server.enqueue(MockResponse().setBody("""{"choices":[{"message":{"role":"assistant","content":"Hi there."}}]}"""))
 
-        val prompt = SpeechApi.audioTranscriptionPrompt(cleanupPrompt = "CLEAN", language = "en")
+        val prompt = SpeechApi.audioTranscriptionPrompt(cleanupStylePrompt = "CLEAN", language = "en")
         val out = api.transcribeWithChat(server.url("/v1beta/openai/chat/completions").toString(), "AIza-k", "gemini-2.5-flash", audio, prompt)
 
         assertEquals("Hi there.", out)
@@ -138,6 +140,7 @@ class SpeechApiTest {
         assertEquals("text", parts.getJSONObject(0).getString("type"))
         assertTrue(parts.getJSONObject(0).getString("text").contains("CLEAN"))
         assertTrue(parts.getJSONObject(0).getString("text").contains("'en'"))
+        assertTrue(parts.getJSONObject(0).getString("text").contains("**bold**"))
         val audioPart = parts.getJSONObject(1).getJSONObject("input_audio")
         assertEquals("wav", audioPart.getString("format"))
         assertEquals("AQIDBA==", audioPart.getString("data")) // bytes 1,2,3,4
@@ -147,6 +150,7 @@ class SpeechApiTest {
     fun audioTranscriptionPrompt_withoutCleanupAsksForVerbatim() {
         val p = SpeechApi.audioTranscriptionPrompt(null, null)
         assertTrue(p.contains("verbatim"))
+        assertFalse(p.contains("bold"))
         assertFalse(p.contains("language is likely"))
     }
 

@@ -22,8 +22,8 @@ enum class Provider(
         "Google AI Studio (Gemini)",
         "https://generativelanguage.googleapis.com/v1beta/openai",
         TranscriptionMode.CHAT_AUDIO,
-        "gemini-2.5-flash",
-        "gemini-2.5-flash",
+        "gemini-3.5-transcribe",
+        "", // blank = the transcription model also cleans up, in one request
         "AIza… from aistudio.google.com/apikey",
     ),
     OPENROUTER(
@@ -31,7 +31,7 @@ enum class Provider(
         "https://openrouter.ai/api/v1",
         TranscriptionMode.WHISPER,
         "openai/whisper-large-v3",
-        "google/gemini-2.5-flash",
+        "", // pick a chat model with Choose…
         "sk-or-… from openrouter.ai/keys",
     ),
     GROQ(

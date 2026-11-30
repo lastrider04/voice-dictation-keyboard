@@ -39,7 +39,9 @@ class SettingsActivity : Activity() {
     private lateinit var transcriptionModel: EditText
     private lateinit var language: EditText
     private lateinit var cleanupEnabled: CompoundButton
-    private lateinit var cleanupModelGroup: View
+    private lateinit var cleanupModelHelp: View
+    private lateinit var spokenCommands: CompoundButton
+    private lateinit var formatStyle: Spinner
     private lateinit var cleanupModel: EditText
     private lateinit var cleanupPrompt: EditText
     private lateinit var setupStatus: TextView
@@ -60,7 +62,9 @@ class SettingsActivity : Activity() {
         transcriptionModel = findViewById(R.id.transcription_model)
         language = findViewById(R.id.language)
         cleanupEnabled = findViewById(R.id.cleanup_enabled)
-        cleanupModelGroup = findViewById(R.id.cleanup_model_group)
+        cleanupModelHelp = findViewById(R.id.cleanup_model_help)
+        spokenCommands = findViewById(R.id.spoken_commands)
+        formatStyle = findViewById(R.id.format_style)
         cleanupModel = findViewById(R.id.cleanup_model)
         cleanupPrompt = findViewById(R.id.cleanup_prompt)
         setupStatus = findViewById(R.id.setup_status)
@@ -73,6 +77,9 @@ class SettingsActivity : Activity() {
         }
         findViewById<Button>(R.id.btn_permission).setOnClickListener {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_AUDIO)
+        }
+        findViewById<Button>(R.id.btn_overlay).setOnClickListener {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
         findViewById<Button>(R.id.btn_save).setOnClickListener {
             save()
@@ -112,6 +119,11 @@ class SettingsActivity : Activity() {
         language.setText(prefs.language)
         cleanupEnabled.isChecked = prefs.cleanupEnabled
         cleanupPrompt.setText(prefs.cleanupPrompt)
+        spokenCommands.isChecked = prefs.spokenCommands
+        formatStyle.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item, FormatStyle.entries.map { it.label },
+        )
+        formatStyle.setSelection(prefs.formatStyle.ordinal)
     }
 
     override fun onResume() {
@@ -160,6 +172,8 @@ class SettingsActivity : Activity() {
         prefs.language = language.text.toString()
         prefs.cleanupEnabled = cleanupEnabled.isChecked
         prefs.cleanupPrompt = cleanupPrompt.text.toString()
+        prefs.spokenCommands = spokenCommands.isChecked
+        prefs.formatStyle = FormatStyle.entries[formatStyle.selectedItemPosition.coerceAtLeast(0)]
     }
 
     private fun currentMode() = if (chatAudio.isChecked) TranscriptionMode.CHAT_AUDIO else TranscriptionMode.WHISPER
@@ -167,8 +181,8 @@ class SettingsActivity : Activity() {
     private fun updateModeViews() {
         val chat = chatAudio.isChecked
         modeHelp.setText(if (chat) R.string.mode_help_chat else R.string.mode_help_whisper)
-        // In chat-audio mode the transcription model also does the cleanup.
-        cleanupModelGroup.visibility = if (chat) View.GONE else View.VISIBLE
+        // In chat-audio mode a blank cleanup model means the transcription model also cleans up.
+        cleanupModelHelp.visibility = if (chat) View.VISIBLE else View.GONE
     }
 
     /** Fetches the provider's model list in the background and shows a filterable picker. */
@@ -237,10 +251,12 @@ class SettingsActivity : Activity() {
             ?.startsWith("$packageName/") == true
         val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val key = shown == Provider.CUSTOM || apiKey.text.isNotBlank()
+        val overlay = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            ?.split(':')?.any { it.startsWith("$packageName/") } == true
         fun mark(ok: Boolean) = if (ok) "✓" else "✗"
         setupStatus.text = getString(
             R.string.setup_status,
-            mark(enabled), mark(selected), mark(mic), mark(key),
+            mark(enabled), mark(selected), mark(mic), mark(key), mark(overlay),
         )
     }
 
