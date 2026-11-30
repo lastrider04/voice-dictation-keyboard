@@ -71,10 +71,45 @@ class Prefs(context: Context) {
         get() = FormatStyle.fromName(sp.getString(K_FORMAT_STYLE, null))
         set(v) = sp.edit().putString(K_FORMAT_STYLE, v.name).apply()
 
-    /** Floating mic vertical position in px from the top; -1 = default. */
-    var bubbleY: Int
-        get() = sp.getInt(K_BUBBLE_Y, -1)
-        set(v) = sp.edit().putInt(K_BUBBLE_Y, v).apply()
+    // --- Floating mic -----------------------------------------------------------------------------
+
+    /** In-app switch for the floating mic (the accessibility service must also be on). */
+    var overlayEnabled: Boolean
+        get() = sp.getBoolean(K_OVERLAY_ENABLED, true)
+        set(v) = sp.edit().putBoolean(K_OVERLAY_ENABLED, v).apply()
+
+    /** Idle opacity, 20–100 %. */
+    var overlayOpacity: Int
+        get() = sp.getInt(K_OVERLAY_OPACITY, 90).coerceIn(20, 100)
+        set(v) = sp.edit().putInt(K_OVERLAY_OPACITY, v.coerceIn(20, 100)).apply()
+
+    /** Idle colour (ARGB). Recording is always red. */
+    var overlayColor: Int
+        get() = sp.getInt(K_OVERLAY_COLOR, DEFAULT_OVERLAY_COLOR)
+        set(v) = sp.edit().putInt(K_OVERLAY_COLOR, v).apply()
+
+    var overlaySizeDp: Int
+        get() = sp.getInt(K_OVERLAY_SIZE, 52).coerceIn(36, 80)
+        set(v) = sp.edit().putInt(K_OVERLAY_SIZE, v.coerceIn(36, 80)).apply()
+
+    /** Distance from the right screen edge, dp. */
+    var overlayRightDp: Int
+        get() = sp.getInt(K_OVERLAY_RIGHT, 12)
+        set(v) = sp.edit().putInt(K_OVERLAY_RIGHT, v).apply()
+
+    /** Gap between the bubble and the top of the keyboard, dp. */
+    var overlayLiftDp: Int
+        get() = sp.getInt(K_OVERLAY_LIFT, 8)
+        set(v) = sp.edit().putInt(K_OVERLAY_LIFT, v).apply()
+
+    fun resetOverlayPosition() = sp.edit().remove(K_OVERLAY_RIGHT).remove(K_OVERLAY_LIFT).apply()
+
+    /** Caller must keep a strong reference to [listener]. */
+    fun registerListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
+        sp.registerOnSharedPreferenceChangeListener(listener)
+
+    fun unregisterListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
+        sp.unregisterOnSharedPreferenceChangeListener(listener)
 
     init {
         migrate()
@@ -103,7 +138,19 @@ class Prefs(context: Context) {
         private const val K_CLEANUP_PROMPT = "cleanup_prompt"
         private const val K_SPOKEN_COMMANDS = "spoken_commands"
         private const val K_FORMAT_STYLE = "format_style"
-        private const val K_BUBBLE_Y = "bubble_y"
+        private const val K_OVERLAY_ENABLED = "overlay_enabled"
+        private const val K_OVERLAY_OPACITY = "overlay_opacity"
+        private const val K_OVERLAY_COLOR = "overlay_color"
+        private const val K_OVERLAY_SIZE = "overlay_size_dp"
+        private const val K_OVERLAY_RIGHT = "overlay_right_dp"
+        private const val K_OVERLAY_LIFT = "overlay_lift_dp"
+        const val DEFAULT_OVERLAY_COLOR = 0xFF3D7BF7.toInt()
+
+        /** Swatches offered in settings. */
+        val OVERLAY_COLORS = listOf(
+            0xFF3D7BF7, 0xFF8E5CF7, 0xFF12A594, 0xFF30A46C, 0xFFF76B15,
+            0xFFE93D82, 0xFF4A4F57, 0xFF111111, 0xFFF2F2F2,
+        ).map { it.toInt() }
         private const val K_SCHEMA = "schema"
     }
 }

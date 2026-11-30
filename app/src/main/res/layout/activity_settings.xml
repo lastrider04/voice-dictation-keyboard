@@ -195,6 +195,66 @@
             android:layout_height="wrap_content"
             android:text="@string/btn_reset_prompt" />
 
+        <TextView
+            style="@style/SectionHeader"
+            android:text="@string/section_overlay" />
+
+        <Switch
+            android:id="@+id/overlay_enabled"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/label_overlay_enabled" />
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="96dp"
+            android:layout_marginTop="8dp"
+            android:background="@color/kb_background">
+            <ImageView
+                android:id="@+id/overlay_preview"
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:layout_gravity="center"
+                android:contentDescription="@string/overlay_preview"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_mic" />
+        </FrameLayout>
+
+        <TextView android:id="@+id/overlay_opacity_label" style="@style/FieldLabel" />
+        <SeekBar
+            android:id="@+id/overlay_opacity"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="80" />
+
+        <TextView android:id="@+id/overlay_size_label" style="@style/FieldLabel" />
+        <SeekBar
+            android:id="@+id/overlay_size"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="44" />
+
+        <TextView style="@style/FieldLabel" android:text="@string/label_overlay_color" />
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:scrollbars="none">
+            <LinearLayout
+                android:id="@+id/overlay_colors"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:paddingVertical="8dp" />
+        </HorizontalScrollView>
+
+        <Button
+            android:id="@+id/btn_overlay_reset"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/btn_overlay_reset" />
+
         <Button
             android:id="@+id/btn_save"
             android:layout_width="match_parent"

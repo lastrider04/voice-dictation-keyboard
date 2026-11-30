@@ -11,7 +11,12 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
 import android.view.inputmethod.InputMethodManager
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.widget.AdapterView
+import android.widget.ImageView
+import android.widget.SeekBar
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CompoundButton
@@ -124,6 +129,79 @@ class SettingsActivity : Activity() {
             this, android.R.layout.simple_spinner_dropdown_item, FormatStyle.entries.map { it.label },
         )
         formatStyle.setSelection(prefs.formatStyle.ordinal)
+        setupOverlaySection()
+    }
+
+    /** Floating mic appearance. Changes save immediately so the live bubble updates as you go. */
+    private fun setupOverlaySection() {
+        val preview = findViewById<ImageView>(R.id.overlay_preview)
+        val opacityLabel = findViewById<TextView>(R.id.overlay_opacity_label)
+        val sizeLabel = findViewById<TextView>(R.id.overlay_size_label)
+        val opacity = findViewById<SeekBar>(R.id.overlay_opacity)
+        val size = findViewById<SeekBar>(R.id.overlay_size)
+        val colors = findViewById<LinearLayout>(R.id.overlay_colors)
+        val density = resources.displayMetrics.density
+
+        fun refresh() {
+            val color = prefs.overlayColor
+            preview.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
+            preview.imageTintList = ColorStateList.valueOf(OverlayService.iconColorFor(color))
+            preview.alpha = prefs.overlayOpacity / 100f
+            val px = (prefs.overlaySizeDp * density).toInt()
+            preview.layoutParams = preview.layoutParams.apply { width = px; height = px }
+            val pad = (px * 0.27f).toInt()
+            preview.setPadding(pad, pad, pad, pad)
+            opacityLabel.text = getString(R.string.label_overlay_opacity, prefs.overlayOpacity)
+            sizeLabel.text = getString(R.string.label_overlay_size, prefs.overlaySizeDp)
+            for (i in 0 until colors.childCount) colors.getChildAt(i).isSelected = Prefs.OVERLAY_COLORS[i] == color
+        }
+
+        findViewById<CompoundButton>(R.id.overlay_enabled).apply {
+            isChecked = prefs.overlayEnabled
+            setOnCheckedChangeListener { _, checked -> prefs.overlayEnabled = checked }
+        }
+        opacity.progress = prefs.overlayOpacity - 20
+        size.progress = prefs.overlaySizeDp - 36
+        val listener = object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                if (bar === opacity) prefs.overlayOpacity = progress + 20 else prefs.overlaySizeDp = progress + 36
+                refresh()
+            }
+            override fun onStartTrackingTouch(bar: SeekBar) = Unit
+            override fun onStopTrackingTouch(bar: SeekBar) = Unit
+        }
+        opacity.setOnSeekBarChangeListener(listener)
+        size.setOnSeekBarChangeListener(listener)
+
+        val swatch = (36 * density).toInt()
+        val margin = (6 * density).toInt()
+        Prefs.OVERLAY_COLORS.forEachIndexed { i, color ->
+            val v = View(this).apply {
+                contentDescription = getString(R.string.overlay_color_desc, i + 1)
+                background = swatchDrawable(color, density)
+                setOnClickListener { prefs.overlayColor = color; refresh() }
+            }
+            colors.addView(v, LinearLayout.LayoutParams(swatch, swatch).apply { setMargins(margin, 0, margin, 0) })
+        }
+        findViewById<Button>(R.id.btn_overlay_reset).setOnClickListener {
+            prefs.resetOverlayPosition()
+            Toast.makeText(this, R.string.saved, Toast.LENGTH_SHORT).show()
+        }
+        refresh()
+    }
+
+    /** Circle swatch with a ring when selected. */
+    private fun swatchDrawable(color: Int, density: Float): StateListDrawable {
+        fun circle(ring: Boolean) = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(color)
+            setStroke((if (ring) 3 else 1) * density.toInt().coerceAtLeast(1), if (ring) 0xFF3D7BF7.toInt() else 0x33000000)
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_selected), circle(true))
+            addState(intArrayOf(), circle(false))
+        }
     }
 
     override fun onResume() {

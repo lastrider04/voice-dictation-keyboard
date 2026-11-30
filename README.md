@@ -26,13 +26,20 @@ says so.
 ## Floating mic (no keyboard switching)
 
 Turn on **Voice Keyboard floating mic** in Android's Accessibility settings (button 4 on the
-settings screen). A mic bubble then appears at the screen edge whenever a text field is focused
-in any app. Tap it to record, tap again (or stop talking) and the text is inserted at the
-cursor. Your normal keyboard stays up the whole time. Drag the bubble up or down to move it.
+settings screen). A mic bubble then sits just above the on-screen keyboard whenever a keyboard
+is open, in any app. Tap it to record, tap again (or stop talking) and the text is inserted at
+the cursor. Your normal keyboard stays up the whole time. Drag the bubble anywhere and it keeps
+that spot relative to the keyboard. **Reset position** in settings puts it back.
+
+The **Floating mic** settings section has a show/hide switch, opacity (20–100 %), size
+(36–80 dp) and colour swatches, with a live preview. The bubble always turns red while
+recording.
 
 - It ignores password fields, and it hides while the Voice Dictation keyboard is active.
 - Text is inserted through the accessibility "set text" action. For editors that don't support
-  that (some web editors), it falls back to pasting and then restores your clipboard.
+  that (some web editors), it falls back to pasting and then restores your clipboard. If an app
+  doesn't allow even that, the text is left on the clipboard and a message tells you to paste
+  it.
 - Android shows a strong warning when you enable any accessibility service. The service only
   reads the focused text field, to insert at the cursor, and sends audio only to your
   configured endpoint.

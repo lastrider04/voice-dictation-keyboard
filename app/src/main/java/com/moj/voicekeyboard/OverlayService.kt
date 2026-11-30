@@ -5,8 +5,12 @@ import android.accessibilityservice.AccessibilityService
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -19,18 +23,21 @@ import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.ImageView
 import android.widget.Toast
 import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
- * Floating mic ("bubble") that appears whenever a text field is focused in any app, so you can
- * dictate without switching keyboards. Tap to record, tap again (or stay silent) to insert.
- * Drag it up or down to move it.
+ * Floating mic ("bubble") that sits just above the on-screen keyboard whenever one is open, in any
+ * app, so you can dictate without switching keyboards. Tap to record, tap again (or stay silent)
+ * to insert at the cursor. Drag to move it (position is remembered relative to the keyboard).
  *
- * Uses an AccessibilityService: it needs to see which field is focused and to insert text into it.
- * It reads only the focused editable field (to insert at the cursor) and ignores password fields.
+ * Visibility follows the keyboard window rather than "a field is focused": some apps keep a focused
+ * field with no keyboard (e.g. launcher search), and some editors (WebView, Flutter…) don't report
+ * their fields as editable. Hidden on password fields and while our own keyboard is active.
  */
 class OverlayService : AccessibilityService() {
 
@@ -44,20 +51,38 @@ class OverlayService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
 
     private var bubble: ImageView? = null
-    private var params: WindowManager.LayoutParams? = null
+    private val params = WindowManager.LayoutParams(
+        0, 0,
+        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        // Not focusable: tapping the bubble must not steal focus from the text field.
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        PixelFormat.TRANSLUCENT,
+    ).apply { gravity = Gravity.TOP or Gravity.END }
     private var shown = false
     private var state = State.IDLE
     private var generation = 0
+    private var dragging = false
+    /** Top edge of the keyboard window in screen coordinates, when known. */
+    private var keyboardTop = -1
 
-    /** Field the current dictation will go into. */
+    /** Field the current dictation will go into (may be null for editors that hide their nodes). */
     private var target: AccessibilityNodeInfo? = null
     private var targetPackage: String? = null
+
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key != null && key.startsWith("overlay_")) main.post { applyStyle(); updateVisibility() }
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         prefs = Prefs(this)
         recorder = Recorder(this)
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        prefs.registerListener(prefListener)
         createBubble()
         scheduleCheck()
     }
@@ -81,6 +106,7 @@ class OverlayService : AccessibilityService() {
 
     private fun teardown() {
         main.removeCallbacksAndMessages(null)
+        if (::prefs.isInitialized) prefs.unregisterListener(prefListener)
         if (::recorder.isInitialized) recorder.cancel()
         generation++
         bubble?.let { if (shown) runCatching { wm.removeView(it) } }
@@ -91,80 +117,138 @@ class OverlayService : AccessibilityService() {
     // --- Showing / hiding ---------------------------------------------------------------------
 
     private val check = Runnable { updateVisibility() }
+    private val settleCheck = Runnable { updateVisibility() }
 
     private fun scheduleCheck() {
         main.removeCallbacks(check)
-        main.postDelayed(check, 120)
+        main.removeCallbacks(settleCheck)
+        main.postDelayed(check, 100)
+        main.postDelayed(settleCheck, 450) // again once the keyboard's slide-in animation settles
     }
 
     private fun updateVisibility() {
-        if (state != State.IDLE) return show(true) // keep visible while busy
-        show(focusedEditable() != null && !ourKeyboardActive())
+        if (dragging) return
+        val kb = keyboardBounds()
+        if (kb != null) keyboardTop = kb.top
+        if (state != State.IDLE) {
+            // Busy: stay visible even if the keyboard closed, so the user can stop/see progress.
+            show(true)
+            return
+        }
+        val visible = prefs.overlayEnabled && kb != null && !ourKeyboardActive() && !focusIsPassword()
+        if (visible) place()
+        show(visible)
     }
 
-    /** The focused, editable, non-password field in any window, or null. */
-    private fun focusedEditable(): AccessibilityNodeInfo? {
-        val node = try { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) } catch (e: Exception) { null } ?: return null
-        return node.takeIf { it.isEditable && !it.isPassword }
+    /** Bounds of the on-screen keyboard window, or null if no keyboard is showing. */
+    private fun keyboardBounds(): Rect? {
+        val ws = try { windows } catch (e: Exception) { emptyList<AccessibilityWindowInfo>() }
+        val ime = ws.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } ?: return null
+        val r = Rect().also { ime.getBoundsInScreen(it) }
+        // A collapsed/hidden keyboard window can linger with a tiny height.
+        return r.takeIf { it.height() > dp(80) }
     }
+
+    private fun focusedInput(): AccessibilityNodeInfo? =
+        try { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) } catch (e: Exception) { null }
+
+    private fun focusIsPassword() = focusedInput()?.isPassword == true
 
     private fun ourKeyboardActive(): Boolean =
         Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.startsWith("$packageName/") == true
 
+    /** Positions the bubble just above the keyboard, using the remembered offsets. */
+    private fun place() {
+        val size = dp(prefs.overlaySizeDp)
+        val top = if (keyboardTop > 0) keyboardTop else resources.displayMetrics.heightPixels / 2
+        val y = (top - size - dp(prefs.overlayLiftDp)).coerceAtLeast(0)
+        val x = dp(prefs.overlayRightDp).coerceIn(0, (resources.displayMetrics.widthPixels - size).coerceAtLeast(0))
+        if (params.x != x || params.y != y || params.width != size) {
+            params.x = x; params.y = y; params.width = size; params.height = size
+            if (shown) runCatching { wm.updateViewLayout(bubble, params) }
+        }
+    }
+
     private fun show(visible: Boolean) {
         val b = bubble ?: return
         if (visible == shown) return
-        if (visible) runCatching { wm.addView(b, params) }.onSuccess { shown = true }
-        else runCatching { wm.removeView(b) }.also { shown = false }
+        if (visible) {
+            if (params.width == 0) place()
+            runCatching { wm.addView(b, params) }.onSuccess { shown = true }
+        } else {
+            runCatching { wm.removeView(b) }
+            shown = false
+        }
     }
 
     private fun createBubble() {
-        val d = resources.displayMetrics.density
-        val size = (56 * d).toInt()
         val b = ImageView(this).apply {
             setImageResource(R.drawable.ic_mic)
-            setBackgroundResource(R.drawable.bg_mic)
-            val pad = (15 * d).toInt()
-            setPadding(pad, pad, pad, pad)
-            elevation = 6 * d
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            elevation = dp(4).toFloat()
             contentDescription = getString(R.string.dictate)
-        }
-        params = WindowManager.LayoutParams(
-            size, size,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            // Not focusable: tapping the bubble must not steal focus from the text field.
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.END
-            x = (8 * d).toInt()
-            y = prefs.bubbleY.takeIf { it >= 0 } ?: (resources.displayMetrics.heightPixels * 0.35f).toInt()
         }
         b.setOnTouchListener(DragOrTap())
         bubble = b
-        render()
+        applyStyle()
     }
 
-    /** Vertical drag moves the bubble; a tap without movement toggles recording. */
+    /** Colour, opacity and size from settings; red while recording. */
+    private fun applyStyle() {
+        val b = bubble ?: return
+        val color = if (state == State.RECORDING) RECORDING_COLOR else prefs.overlayColor
+        b.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
+        b.imageTintList = android.content.res.ColorStateList.valueOf(iconColorFor(color))
+        b.alpha = when (state) {
+            State.IDLE -> prefs.overlayOpacity / 100f
+            State.RECORDING -> 1f
+            State.WORKING -> 0.55f
+        }
+        val pad = (dp(prefs.overlaySizeDp) * 0.27f).roundToInt()
+        b.setPadding(pad, pad, pad, pad)
+        b.setImageResource(if (state == State.RECORDING) R.drawable.ic_stop else R.drawable.ic_mic)
+        b.contentDescription = getString(if (state == State.RECORDING) R.string.stop else R.string.dictate)
+        if (shown) place()
+    }
+
+    /** Drag moves the bubble (remembered relative to the keyboard); a tap toggles recording. */
     private inner class DragOrTap : View.OnTouchListener {
         private val slop = ViewConfiguration.get(this@OverlayService).scaledTouchSlop
+        private var downX = 0f
         private var downY = 0f
+        private var startX = 0
         private var startY = 0
-        private var dragging = false
 
         override fun onTouch(v: View, e: MotionEvent): Boolean {
-            val p = params ?: return false
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { downY = e.rawY; startY = p.y; dragging = false }
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX; downY = e.rawY; startX = params.x; startY = params.y; dragging = false
+                }
                 MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downX
                     val dy = e.rawY - downY
-                    if (!dragging && abs(dy) > slop) dragging = true
+                    if (!dragging && (abs(dx) > slop || abs(dy) > slop)) dragging = true
                     if (dragging) {
-                        p.y = (startY + dy).toInt().coerceIn(0, resources.displayMetrics.heightPixels - v.height)
-                        runCatching { wm.updateViewLayout(v, p) }
+                        val dm = resources.displayMetrics
+                        params.x = (startX - dx).toInt().coerceIn(0, dm.widthPixels - v.width) // gravity END
+                        params.y = (startY + dy).toInt().coerceIn(0, dm.heightPixels - v.height)
+                        runCatching { wm.updateViewLayout(v, params) }
                     }
                 }
-                MotionEvent.ACTION_UP -> if (dragging) prefs.bubbleY = p.y else { v.performClick(); onTapped() }
+                MotionEvent.ACTION_UP -> {
+                    if (dragging) {
+                        dragging = false
+                        val d = resources.displayMetrics.density
+                        prefs.overlayRightDp = (params.x / d).roundToInt()
+                        if (keyboardTop > 0) {
+                            prefs.overlayLiftDp = ((keyboardTop - params.y - v.height) / d).roundToInt()
+                        }
+                    } else {
+                        v.performClick()
+                        onTapped()
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> dragging = false
             }
             return true
         }
@@ -180,6 +264,11 @@ class OverlayService : AccessibilityService() {
         }
     }
 
+    private fun setState(s: State) {
+        state = s
+        applyStyle()
+    }
+
     private fun startRecording() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             toast(getString(R.string.status_need_permission)); openSettings(); return
@@ -187,27 +276,24 @@ class OverlayService : AccessibilityService() {
         if (prefs.provider != Provider.CUSTOM && prefs.current.apiKey.isBlank()) {
             toast(getString(R.string.status_no_key)); openSettings(); return
         }
-        val node = focusedEditable() ?: run { toast(getString(R.string.overlay_no_field)); return }
-        target = node
-        targetPackage = node.packageName?.toString()
+        target = focusedInput()
+        targetPackage = target?.packageName?.toString()
         try {
             recorder.start(onAutoStop = { if (state == State.RECORDING) stopAndTranscribe() })
         } catch (e: Exception) {
             toast(getString(R.string.status_mic_error)); return
         }
-        state = State.RECORDING
-        render()
+        setState(State.RECORDING)
     }
 
     private fun stopAndTranscribe() {
         val audio = recorder.stop()
         if (audio == null) {
-            state = State.IDLE; render(); updateVisibility()
+            setState(State.IDLE); updateVisibility()
             toast(getString(R.string.status_nothing_recorded))
             return
         }
-        state = State.WORKING
-        render()
+        setState(State.WORKING)
         val gen = ++generation
         val config = Dictation.Config.from(prefs)
         worker.execute {
@@ -221,11 +307,10 @@ class OverlayService : AccessibilityService() {
     }
 
     private fun finish(result: Dictation.Result) {
-        state = State.IDLE
-        render()
+        setState(State.IDLE)
         when (result) {
             is Dictation.Result.Text -> {
-                if (!insert(result.text)) toast(getString(R.string.overlay_insert_failed))
+                insert(result.text)
                 result.warning?.let { toast(it) }
             }
             Dictation.Result.Empty -> toast(getString(R.string.status_nothing_heard))
@@ -235,69 +320,83 @@ class OverlayService : AccessibilityService() {
         updateVisibility()
     }
 
-    /** Inserts at the cursor of the target field: set-text first, clipboard paste as fallback. */
-    private fun insert(text: String): Boolean {
-        val node = target?.takeIf { it.refresh() } ?: focusedEditable() ?: return false
-        val pkg = node.packageName?.toString() ?: targetPackage
+    /**
+     * Inserts at the cursor: accessibility set-text on editable fields; otherwise paste;
+     * if even that's impossible, leaves the text on the clipboard and says so.
+     */
+    private fun insert(text: String) {
+        val node = target?.takeIf { it.refresh() } ?: focusedInput()
+        val pkg = node?.packageName?.toString() ?: targetPackage
         val rendered = Dictation.render(text, prefs.formatStyle, pkg)
-
-        val current: CharSequence? = if (node.isShowingHintText) "" else node.text
-        if (current != null) {
-            val len = current.length
-            var start = node.textSelectionStart
-            var end = node.textSelectionEnd
-            if (start !in 0..len || end !in 0..len) { start = len; end = len }
-            if (start > end) start = end.also { end = start }
-            val before = current.subSequence(0, start)
-            val insertion = if (Dictation.needsLeadingSpace(before, rendered)) SpannableStringBuilder(" ").append(rendered) else rendered
-            val updated = SpannableStringBuilder(before).append(insertion).append(current.subSequence(end, len))
-            val args = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated)
-            }
-            if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-                val cursor = start + insertion.length
-                node.performAction(
-                    AccessibilityNodeInfo.ACTION_SET_SELECTION,
-                    Bundle().apply {
-                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor)
-                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor)
-                    },
-                )
-                return true
-            }
-        }
-        return paste(node, rendered)
+        if (node != null && node.isEditable && setText(node, rendered)) return
+        if (node != null && paste(node, rendered)) return
+        copyToClipboard(rendered)
+        toast(getString(R.string.overlay_copied))
     }
 
-    /** Fallback for editors that don't support set-text (e.g. some web editors). Restores the clipboard. */
+    private fun setText(node: AccessibilityNodeInfo, rendered: CharSequence): Boolean {
+        val current: CharSequence = (if (node.isShowingHintText) "" else node.text) ?: return false
+        val len = current.length
+        var start = node.textSelectionStart
+        var end = node.textSelectionEnd
+        if (start !in 0..len || end !in 0..len) { start = len; end = len }
+        if (start > end) start = end.also { end = start }
+        val before = current.subSequence(0, start)
+        val insertion = if (Dictation.needsLeadingSpace(before, rendered)) SpannableStringBuilder(" ").append(rendered) else rendered
+        val updated = SpannableStringBuilder(before).append(insertion).append(current.subSequence(end, len))
+        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated) }
+        if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return false
+        val cursor = start + insertion.length
+        node.performAction(
+            AccessibilityNodeInfo.ACTION_SET_SELECTION,
+            Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor)
+            },
+        )
+        return true
+    }
+
+    /** Paste fallback for editors without set-text (e.g. some web editors). Restores the clipboard. */
     private fun paste(node: AccessibilityNodeInfo, text: CharSequence): Boolean {
         val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         val previous = runCatching { cm.primaryClip }.getOrNull()
         cm.setPrimaryClip(ClipData.newPlainText("dictation", text))
         val ok = node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-        main.postDelayed({
-            runCatching {
-                when {
-                    previous != null -> cm.setPrimaryClip(previous)
-                    android.os.Build.VERSION.SDK_INT >= 28 -> cm.clearPrimaryClip()
-                    else -> cm.setPrimaryClip(ClipData.newPlainText("", ""))
+        if (ok) {
+            main.postDelayed({
+                runCatching {
+                    when {
+                        previous != null -> cm.setPrimaryClip(previous)
+                        Build.VERSION.SDK_INT >= 28 -> cm.clearPrimaryClip()
+                        else -> cm.setPrimaryClip(ClipData.newPlainText("", ""))
+                    }
                 }
-            }
-        }, 600)
+            }, 600)
+        }
         return ok
     }
 
-    private fun render() {
-        val b = bubble ?: return
-        b.isActivated = state == State.RECORDING
-        b.alpha = if (state == State.WORKING) 0.55f else 1f
-        b.setImageResource(if (state == State.RECORDING) R.drawable.ic_stop else R.drawable.ic_mic)
-        b.contentDescription = getString(if (state == State.RECORDING) R.string.stop else R.string.dictate)
+    private fun copyToClipboard(text: CharSequence) {
+        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("dictation", text))
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     private fun openSettings() {
         startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    companion object {
+        private const val RECORDING_COLOR = 0xFFE5484D.toInt()
+
+        /** White icon on dark colours, dark icon on light ones. */
+        fun iconColorFor(color: Int): Int {
+            val r = (color shr 16 and 0xFF) / 255.0
+            val g = (color shr 8 and 0xFF) / 255.0
+            val b = (color and 0xFF) / 255.0
+            val luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            return if (luminance > 0.6) 0xFF1F2328.toInt() else 0xFFFFFFFF.toInt()
+        }
     }
 }
