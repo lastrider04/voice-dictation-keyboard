@@ -1,11 +1,57 @@
-# Voice Keyboard
+# Voice Dictation Keyboard
+
+<p align="center"><img src="docs/images/banner.png" alt="Voice Dictation Keyboard" width="100%"></p>
 
 A tiny Android keyboard (IME) for dictating into **any text field**. Tap the mic, speak, and the
 text is transcribed by an OpenAI-compatible endpoint you choose, optionally cleaned up by an LLM,
-and inserted at the cursor. It works in WhatsApp, browsers and anywhere else a keyboard does.
+and inserted at the cursor. It works in WhatsApp, browsers, email and anywhere else a keyboard
+does. There's also a floating mic bubble that sits above your normal keyboard, so you don't have
+to switch keyboards at all.
 
 You bring your own endpoint and API key. There's no account, no subscription and no telemetry.
 Audio and text go only to the URLs you configure.
+
+**[⬇ Download the latest APK](https://github.com/lastrider04/voice-dictation-keyboard/releases/latest)** · Android 8.0 or newer
+
+<p align="center">
+  <img src="docs/images/keyboard.png" alt="The dictation keyboard while recording" width="300">
+  &nbsp;&nbsp;
+  <img src="docs/images/floating-mic.png" alt="The floating mic above a normal keyboard" width="300">
+</p>
+<p align="center"><sub>Left: the dictation keyboard while recording. Right: the floating mic above your usual keyboard.<br>(Illustrations, not screenshots.)</sub></p>
+
+## How it works
+
+<p align="center"><img src="docs/images/how-it-works.png" alt="Speak, transcribe, clean up, insert" width="100%"></p>
+
+## Install
+
+1. **Get an API key.** The easiest free option is Google AI Studio: sign in at
+   [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and create a key (it starts
+   with `AIza`). [OpenRouter](https://openrouter.ai/keys), Groq, OpenAI or your own
+   OpenAI-compatible server also work (see [Providers and models](#providers-and-models)).
+2. **Download the APK** on your phone from the [latest release](https://github.com/lastrider04/voice-dictation-keyboard/releases/latest) (the
+   `voice-dictation-keyboard-*.apk` file).
+3. **Open it to install.** Android will ask you to allow installs from your browser or file
+   manager ("Install unknown apps"). Allow it, then tap **Install**. Play Protect may warn that the
+   app is from an unknown developer; tap **More details → Install anyway**.
+4. **Open Voice Keyboard** and work through the checklist at the top of the screen:
+   1. **Enable keyboard:** turn on **Voice Dictation** in Android's keyboard list and accept the
+      standard warning that a keyboard can see what you type. (This keyboard only reads the one
+      character before the cursor, to decide whether to add a space.)
+   2. **Select keyboard:** pick **Voice Dictation**.
+   3. **Allow microphone.**
+   4. *(Optional)* **Floating mic:** turn on **Voice Keyboard floating mic** in Accessibility
+      settings. On Android 13+, if the switch is greyed out, go to **Settings → Apps → Voice
+      Keyboard → ⋮ → Allow restricted settings** first (Android does this for every sideloaded
+      app that uses accessibility).
+5. Choose a **Provider**, paste your API key, and tap **Choose…** to pick a model. Settings
+   save automatically.
+6. Try it in the **Try it here** box at the top of the settings screen.
+
+**Updating:** download the newer APK and install it over the old one; your settings are kept.
+If you previously built and installed a debug build yourself, uninstall that first (the
+signatures differ).
 
 ## Using it
 
@@ -26,7 +72,7 @@ says so.
 ## Floating mic (no keyboard switching)
 
 Turn on **Voice Keyboard floating mic** in Android's Accessibility settings (button 4 on the
-settings screen). A mic bubble then sits just above the on-screen keyboard whenever a keyboard
+settings screen; see the note in [Install](#install) if the switch is greyed out). A mic bubble then sits just above the on-screen keyboard whenever a keyboard
 is open, in any app. Tap it to record, tap again (or stop talking) and the text is inserted at
 the cursor. Your normal keyboard stays up the whole time. Drag the bubble anywhere and it keeps
 that spot relative to the keyboard. **Reset position** in settings puts it back.
@@ -65,22 +111,6 @@ recording.
   everything in one request (fastest). Set a Gemini Flash model there if formatting
   commands aren't followed reliably.
 
-## Setup on the phone
-
-1. Install the APK and open **Voice Keyboard**.
-2. Tap **1. Enable keyboard**. In Android's keyboard settings, turn on **Voice Dictation** and
-   accept the standard warning that a keyboard can see what you type. (This keyboard only reads
-   the one character before the cursor, to decide whether to add a space.)
-3. Tap **2. Select keyboard** and pick **Voice Dictation**. Later you switch to it from the
-   keyboard-switcher icon in the navigation bar, or from Gboard's globe/keyboard key, the same
-   way you'd switch between any two keyboards.
-4. Tap **3. Allow microphone**.
-5. Choose a **Provider**, paste its API key, and use **Choose…** to pick models (see below).
-   Settings save automatically when you leave the screen, switch provider, or tap **Save**.
-6. Try it in the "Try it here" box at the top of the settings screen.
-
-The checklist at the top of the settings screen shows ✓/✗ for each step.
-
 ## Providers and models
 
 Pick a provider from the menu. It fills in the base URL and how audio is sent, and keeps its own
@@ -118,7 +148,7 @@ text.
 - The mic records only while the mic button is red, and stops if the keyboard is hidden.
   Recordings are temporary files that are deleted after they're uploaded.
 
-## Building
+## Building from source
 
 Requirements: JDK 17 and the Android SDK with platform 35 (build-tools 35). The Gradle wrapper
 (8.11.1) downloads everything else.
@@ -134,6 +164,20 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 You can also open the folder in Android Studio and press Run.
+
+**Signed release build:** create `keystore.properties` in the project root (it's gitignored):
+
+```properties
+storeFile=/path/to/release.jks
+storePassword=…
+keyAlias=…
+keyPassword=…
+```
+
+Then `./gradlew assembleRelease` writes `app/build/outputs/apk/release/app-release.apk`.
+Without that file, the release APK is left unsigned.
+
+To regenerate the README illustrations: `python3 docs/images/generate.py` (needs Pillow).
 
 ## Project layout
 
