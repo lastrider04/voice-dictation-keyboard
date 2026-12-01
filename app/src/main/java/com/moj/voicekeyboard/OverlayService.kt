@@ -1,9 +1,8 @@
 package com.moj.voicekeyboard
 
 import android.Manifest
+import android.annotation.TargetApi
 import android.accessibilityservice.AccessibilityService
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
@@ -34,6 +33,7 @@ import kotlin.math.roundToInt
  * Floating mic ("bubble") that sits just above the on-screen keyboard whenever one is open, in any
  * app, so you can dictate without switching keyboards. Tap to record, tap again (or stay silent)
  * to insert at the cursor. Drag to move it (position is remembered relative to the keyboard).
+ * If a field refuses the text, long-press the bubble to retry. The clipboard is never used.
  *
  * Visibility follows the keyboard window rather than "a field is focused": some apps keep a focused
  * field with no keyboard (e.g. launcher search), and some editors (WebView, Flutter…) don't report
@@ -70,6 +70,8 @@ class OverlayService : AccessibilityService() {
     /** Field the current dictation will go into (may be null for editors that hide their nodes). */
     private var target: AccessibilityNodeInfo? = null
     private var targetPackage: String? = null
+    /** Last dictation that couldn't be inserted; long-press the bubble to retry. */
+    private var pendingText: String? = null
 
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key != null && key.startsWith("overlay_")) main.post { applyStyle(); updateVisibility() }
@@ -218,16 +220,23 @@ class OverlayService : AccessibilityService() {
         private var downY = 0f
         private var startX = 0
         private var startY = 0
+        private var longPressed = false
+        private val longPress = Runnable { longPressed = true; onLongPressed() }
 
         override fun onTouch(v: View, e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.rawX; downY = e.rawY; startX = params.x; startY = params.y; dragging = false
+                    longPressed = false
+                    main.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX
                     val dy = e.rawY - downY
-                    if (!dragging && (abs(dx) > slop || abs(dy) > slop)) dragging = true
+                    if (!dragging && !longPressed && (abs(dx) > slop || abs(dy) > slop)) {
+                        dragging = true
+                        main.removeCallbacks(longPress)
+                    }
                     if (dragging) {
                         val dm = resources.displayMetrics
                         params.x = (startX - dx).toInt().coerceIn(0, dm.widthPixels - v.width) // gravity END
@@ -236,7 +245,10 @@ class OverlayService : AccessibilityService() {
                     }
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (dragging) {
+                    main.removeCallbacks(longPress)
+                    if (longPressed) {
+                        longPressed = false
+                    } else if (dragging) {
                         dragging = false
                         val d = resources.displayMetrics.density
                         prefs.overlayRightDp = (params.x / d).roundToInt()
@@ -248,7 +260,10 @@ class OverlayService : AccessibilityService() {
                         onTapped()
                     }
                 }
-                MotionEvent.ACTION_CANCEL -> dragging = false
+                MotionEvent.ACTION_CANCEL -> {
+                    main.removeCallbacks(longPress)
+                    dragging = false
+                }
             }
             return true
         }
@@ -262,6 +277,13 @@ class OverlayService : AccessibilityService() {
             State.RECORDING -> stopAndTranscribe()
             State.WORKING -> Unit
         }
+    }
+
+    /** Long-press retries the last dictation that a field refused. */
+    private fun onLongPressed() {
+        val text = pendingText ?: return
+        if (state != State.IDLE) return
+        if (insert(text)) pendingText = null else toast(getString(R.string.overlay_insert_failed))
     }
 
     private fun setState(s: State) {
@@ -310,8 +332,13 @@ class OverlayService : AccessibilityService() {
         setState(State.IDLE)
         when (result) {
             is Dictation.Result.Text -> {
-                insert(result.text)
-                result.warning?.let { toast(it) }
+                if (insert(result.text)) {
+                    pendingText = null
+                    result.warning?.let { toast(it) }
+                } else {
+                    pendingText = result.text
+                    toast(getString(R.string.overlay_insert_failed))
+                }
             }
             Dictation.Result.Empty -> toast(getString(R.string.status_nothing_heard))
             is Dictation.Result.Error -> toast(result.message)
@@ -321,17 +348,31 @@ class OverlayService : AccessibilityService() {
     }
 
     /**
-     * Inserts at the cursor: accessibility set-text on editable fields; otherwise paste;
-     * if even that's impossible, leaves the text on the clipboard and says so.
+     * Inserts at the cursor, like a keyboard would, without touching the clipboard.
+     * Android 13+: types through the accessibility input connection (works alongside whatever
+     * keyboard is open, including in web and Flutter editors). Older Android, or no connection:
+     * accessibility set-text on the focused editable field. Returns false if neither worked.
      */
-    private fun insert(text: String) {
+    private fun insert(text: String): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 && commitViaInputMethod(text)) return true
         val node = target?.takeIf { it.refresh() } ?: focusedInput()
         val pkg = node?.packageName?.toString() ?: targetPackage
         val rendered = Dictation.render(text, prefs.formatStyle, pkg)
-        if (node != null && node.isEditable && setText(node, rendered)) return
-        if (node != null && paste(node, rendered)) return
-        copyToClipboard(rendered)
-        toast(getString(R.string.overlay_copied))
+        return node != null && node.isEditable && setText(node, rendered)
+    }
+
+    @TargetApi(33)
+    private fun commitViaInputMethod(text: String): Boolean {
+        val im = inputMethod ?: return false
+        if (!im.currentInputStarted) return false
+        val ic = im.currentInputConnection ?: return false
+        val pkg = im.currentInputEditorInfo?.packageName ?: targetPackage
+        val rendered = Dictation.render(text, prefs.formatStyle, pkg)
+        val before = runCatching {
+            ic.getSurroundingText(1, 0, 0)?.let { st -> st.text.subSequence(0, st.selectionStart.coerceIn(0, st.text.length)) }
+        }.getOrNull()
+        val insertion = if (Dictation.needsLeadingSpace(before, rendered)) SpannableStringBuilder(" ").append(rendered) else rendered
+        return runCatching { ic.commitText(insertion, 1, null) }.isSuccess
     }
 
     private fun setText(node: AccessibilityNodeInfo, rendered: CharSequence): Boolean {
@@ -355,30 +396,6 @@ class OverlayService : AccessibilityService() {
             },
         )
         return true
-    }
-
-    /** Paste fallback for editors without set-text (e.g. some web editors). Restores the clipboard. */
-    private fun paste(node: AccessibilityNodeInfo, text: CharSequence): Boolean {
-        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        val previous = runCatching { cm.primaryClip }.getOrNull()
-        cm.setPrimaryClip(ClipData.newPlainText("dictation", text))
-        val ok = node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-        if (ok) {
-            main.postDelayed({
-                runCatching {
-                    when {
-                        previous != null -> cm.setPrimaryClip(previous)
-                        Build.VERSION.SDK_INT >= 28 -> cm.clearPrimaryClip()
-                        else -> cm.setPrimaryClip(ClipData.newPlainText("", ""))
-                    }
-                }
-            }, 600)
-        }
-        return ok
-    }
-
-    private fun copyToClipboard(text: CharSequence) {
-        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("dictation", text))
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()

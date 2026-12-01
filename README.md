@@ -58,7 +58,8 @@ signatures differ).
 The keyboard has:
 
 - **Mic (big button):** tap to start recording. Tap again to stop, or just stop talking: it stops by
-  itself after about 2.5 s of silence (5 min max). The text is then inserted at the cursor, with a
+  itself after about 3 s of silence (5 min max). It learns the background noise level at the
+  start, so quiet speech isn't cut off and a noisy room doesn't keep it listening forever. The text is then inserted at the cursor, with a
   space added if needed.
 - **Keyboard icon:** switches back to your previous keyboard. Long-press it to open the system
   keyboard picker.
@@ -82,10 +83,11 @@ The **Floating mic** settings section has a show/hide switch, opacity (20–100 
 recording.
 
 - It ignores password fields, and it hides while the Voice Dictation keyboard is active.
-- Text is inserted through the accessibility "set text" action. For editors that don't support
-  that (some web editors), it falls back to pasting and then restores your clipboard. If an app
-  doesn't allow even that, the text is left on the clipboard and a message tells you to paste
-  it.
+- Text is typed at the cursor the way a keyboard does it (Android 13+ lets an accessibility
+  service do this alongside your normal keyboard), so it also works in web and Flutter editors.
+  On older Android it uses the accessibility "set text" action. The clipboard is never touched.
+  If a field still refuses the text, a message says so: tap into the field and long-press the
+  mic to try inserting the same dictation again.
 - Android shows a strong warning when you enable any accessibility service. The service only
   reads the focused text field, to insert at the cursor, and sends audio only to your
   configured endpoint.

@@ -25,7 +25,7 @@
 
     <string name="overlay_name">Voice Keyboard floating mic</string>
     <string name="overlay_description">Shows a floating mic button when a text field is focused, so you can dictate into it without switching keyboards. It reads only the focused text field, to insert your dictation at the cursor, and never password fields. Audio goes only to the endpoint you configure in Voice Keyboard.</string>
-    <string name="overlay_copied">This app doesn\'t accept inserted text. Copied it to the clipboard, so long-press the field to paste</string>
+    <string name="overlay_insert_failed">This field didn\'t accept the text. Tap into the field, then long-press the mic to try again</string>
     <string name="section_overlay">Floating mic</string>
     <string name="label_overlay_enabled">Show the floating mic above the keyboard</string>
     <string name="overlay_preview">Floating mic preview</string>

@@ -9,12 +9,12 @@ import android.os.Handler
 import android.os.Looper
 import java.io.File
 import java.io.RandomAccessFile
-import kotlin.math.abs
 
 /**
  * Records 16 kHz mono 16-bit PCM to a .wav file. WAV is accepted by every Whisper-style endpoint
  * and by Gemini's `input_audio` (≈1.9 MB per minute).
- * Auto-stops after a stretch of silence that follows speech, and enforces a hard maximum length.
+ * Auto-stops after ~3 s of silence that follows speech (see [SilenceDetector]), and enforces a
+ * hard maximum length.
  */
 class Recorder(private val context: Context) {
 
@@ -66,8 +66,7 @@ class Recorder(private val context: Context) {
     private fun loop(record: AudioRecord, raf: RandomAccessFile, onAutoStop: () -> Unit) {
         val buf = ShortArray(SAMPLE_RATE / 10) // 100 ms
         val bytes = ByteArray(buf.size * 2)
-        var heardSpeech = false
-        var quietMs = 0L
+        val silence = SilenceDetector(stopAfterMs = SILENCE_STOP_MS)
         var totalMs = 0L
         var autoStopSent = false
         try {
@@ -75,10 +74,8 @@ class Recorder(private val context: Context) {
                 val n = record.read(buf, 0, buf.size)
                 if (n < 0) { failed = true; break }
                 if (n == 0) continue
-                var peak = 0
                 for (i in 0 until n) {
                     val s = buf[i].toInt()
-                    peak = maxOf(peak, abs(s))
                     bytes[2 * i] = (s and 0xFF).toByte()
                     bytes[2 * i + 1] = (s shr 8 and 0xFF).toByte()
                 }
@@ -87,8 +84,8 @@ class Recorder(private val context: Context) {
 
                 val chunkMs = n * 1000L / SAMPLE_RATE
                 totalMs += chunkMs
-                if (peak > SPEECH_PEAK) { heardSpeech = true; quietMs = 0 } else quietMs += chunkMs
-                if (!autoStopSent && ((heardSpeech && quietMs > SILENCE_STOP_MS) || totalMs > MAX_RECORDING_MS)) {
+                val silent = silence.feed(buf, n, chunkMs)
+                if (!autoStopSent && (silent || totalMs > MAX_RECORDING_MS)) {
                     autoStopSent = true
                     main.post(onAutoStop)
                 }
@@ -134,8 +131,7 @@ class Recorder(private val context: Context) {
     companion object {
         private const val SAMPLE_RATE = 16_000
         private const val WAV_HEADER_SIZE = 44
-        private const val SPEECH_PEAK = 2_000 // of 32767
-        private const val SILENCE_STOP_MS = 2_500L
+        private const val SILENCE_STOP_MS = 3_000L
         private const val MAX_RECORDING_MS = 5 * 60_000L
         private const val MIN_RECORDING_MS = 300
     }
