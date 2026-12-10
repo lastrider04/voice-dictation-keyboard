@@ -74,13 +74,20 @@ says so.
 
 Turn on **Voice Keyboard floating mic** in Android's Accessibility settings (button 4 on the
 settings screen; see the note in [Install](#install) if the switch is greyed out). A mic bubble then sits just above the on-screen keyboard whenever a keyboard
-is open, in any app. Tap it to record, tap again (or stop talking) and the text is inserted at
-the cursor. Your normal keyboard stays up the whole time. Drag the bubble anywhere and it keeps
-that spot relative to the keyboard. **Reset position** in settings puts it back.
+is open, in any app. Your normal keyboard stays up the whole time. Drag the bubble anywhere and
+it keeps that spot relative to the keyboard. **Reset position** in settings puts it back. It
+only moves once the keyboard has settled, so it stays still while you type.
+
+Tap the mic and it opens out into recording controls:
+
+| ■ / ⏸ | 〰️ waveform | 🗑 | ✓ |
+|---|---|---|---|
+| Pause. While paused it shows ⏸; tap again to carry on | Live audio level | Discard the recording | Accept: transcribe and insert at the cursor (where the mic was) |
+
+Stopping talking for about 3 seconds also accepts (not while paused).
 
 The **Floating mic** settings section has a show/hide switch, opacity (20–100 %), size
-(36–80 dp) and colour swatches, with a live preview. The bubble always turns red while
-recording.
+(36–80 dp) and colour swatches, with a live preview.
 
 - It ignores password fields, and it hides while the Voice Dictation keyboard is active.
 - Text is typed at the cursor the way a keyboard does it (Android 13+ lets an accessibility

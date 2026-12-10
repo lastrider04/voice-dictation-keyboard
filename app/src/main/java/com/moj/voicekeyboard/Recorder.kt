@@ -21,6 +21,8 @@ class Recorder(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
 
     @Volatile private var running = false
+    /** While paused the mic stays open, but nothing is recorded and silence doesn't end the recording. */
+    @Volatile var paused = false
     private var thread: Thread? = null
     private var file: File? = null
     private var dataBytes = 0L
@@ -30,10 +32,11 @@ class Recorder(private val context: Context) {
 
     /**
      * Starts recording. [onAutoStop] fires on the main thread when silence/max-length is reached;
-     * the caller should then call [stop].
+     * the caller should then call [stop]. [onLevel] (optional) gets the input level, 0..1, on the
+     * main thread about 20 times a second, for a live waveform.
      */
     @SuppressLint("MissingPermission") // checked by the caller before starting
-    fun start(onAutoStop: () -> Unit) {
+    fun start(onAutoStop: () -> Unit, onLevel: ((Float) -> Unit)? = null) {
         check(thread == null) { "Already recording" }
         val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (minBuf <= 0) throw IllegalStateException("Unsupported audio format")
@@ -59,21 +62,31 @@ class Recorder(private val context: Context) {
         file = out
         dataBytes = 0
         failed = false
+        paused = false
         running = true
-        thread = Thread({ loop(record, raf, onAutoStop) }, "recorder").apply { start() }
+        thread = Thread({ loop(record, raf, onAutoStop, onLevel) }, "recorder").apply { start() }
     }
 
-    private fun loop(record: AudioRecord, raf: RandomAccessFile, onAutoStop: () -> Unit) {
-        val buf = ShortArray(SAMPLE_RATE / 10) // 100 ms
+    private fun loop(record: AudioRecord, raf: RandomAccessFile, onAutoStop: () -> Unit, onLevel: ((Float) -> Unit)?) {
+        val buf = ShortArray(SAMPLE_RATE / 20) // 50 ms
         val bytes = ByteArray(buf.size * 2)
         val silence = SilenceDetector(stopAfterMs = SILENCE_STOP_MS)
         var totalMs = 0L
         var autoStopSent = false
+        var wasPaused = false
         try {
             while (running) {
                 val n = record.read(buf, 0, buf.size)
                 if (n < 0) { failed = true; break }
                 if (n == 0) continue
+                if (paused) {
+                    // Keep the mic open (instant resume) but record nothing and don't auto-stop.
+                    wasPaused = true
+                    onLevel?.let { cb -> main.post { cb(0f) } }
+                    continue
+                }
+                if (wasPaused) { silence.resetQuiet(); wasPaused = false }
+                onLevel?.let { cb -> val lvl = level(SilenceDetector.rms(buf, n)); main.post { cb(lvl) } }
                 for (i in 0 until n) {
                     val s = buf[i].toInt()
                     bytes[2 * i] = (s and 0xFF).toByte()
@@ -110,6 +123,12 @@ class Recorder(private val context: Context) {
         file = null
         val minBytes = SAMPLE_RATE * 2 * MIN_RECORDING_MS / 1000
         return if (!failed && f != null && dataBytes >= minBytes) f else { f?.delete(); null }
+    }
+
+    /** Maps RMS to 0..1 on a log scale (about -55 dB to -10 dB of full scale). */
+    private fun level(rms: Double): Float {
+        val db = 20 * kotlin.math.log10((rms / 32767.0).coerceAtLeast(1e-6))
+        return ((db + 55) / 45).toFloat().coerceIn(0f, 1f)
     }
 
     /** Stops and discards. */

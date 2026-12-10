@@ -42,6 +42,9 @@ class SilenceDetector(
         return heardSpeech && quietMs >= stopAfterMs
     }
 
+    /** Restarts the silence count, e.g. after a pause, so resuming doesn't stop at once. */
+    fun resetQuiet() { quietMs = 0 }
+
     /** Current speech threshold (exposed for tests). */
     fun threshold(): Double = maxOf(floor * SPEECH_RATIO, MIN_SPEECH_RMS)
 

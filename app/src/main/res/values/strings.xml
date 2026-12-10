@@ -31,7 +31,13 @@
     <string name="overlay_preview">Floating mic preview</string>
     <string name="label_overlay_opacity">Opacity: %1$d%%</string>
     <string name="label_overlay_size">Size: %1$d dp</string>
-    <string name="label_overlay_color">Colour (turns red while recording)</string>
+    <string name="label_overlay_color">Colour</string>
+    <string name="overlay_accept">Done, insert the text</string>
+    <string name="overlay_pause">Pause</string>
+    <string name="overlay_resume">Resume</string>
+    <string name="overlay_discard">Discard</string>
+    <string name="overlay_discarded">Discarded</string>
+    <string name="overlay_waveform">Listening</string>
     <string name="btn_overlay_reset">Reset position</string>
     <string name="overlay_color_desc">Colour %1$d</string>
 

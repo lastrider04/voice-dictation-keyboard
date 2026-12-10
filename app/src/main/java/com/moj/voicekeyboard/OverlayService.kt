@@ -1,11 +1,12 @@
 package com.moj.voicekeyboard
 
 import android.Manifest
-import android.annotation.TargetApi
 import android.accessibilityservice.AccessibilityService
+import android.annotation.TargetApi
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
@@ -24,6 +25,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.Toast
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -31,17 +33,21 @@ import kotlin.math.roundToInt
 
 /**
  * Floating mic ("bubble") that sits just above the on-screen keyboard whenever one is open, in any
- * app, so you can dictate without switching keyboards. Tap to record, tap again (or stay silent)
- * to insert at the cursor. Drag to move it (position is remembered relative to the keyboard).
- * If a field refuses the text, long-press the bubble to retry. The clipboard is never used.
+ * app, so you can dictate without switching keyboards. Drag to move it (position is remembered
+ * relative to the keyboard). If a field refuses the text, long-press the mic to retry.
+ *
+ * Tapping the mic expands it into recording controls, growing leftwards so the accept button sits
+ * where the mic was:  [ ■ pause | waveform | 🗑 discard | ✓ accept ].  While paused the left
+ * button shows ⏸; tap it to carry on recording. Stopping talking for ~3 s also accepts.
  *
  * Visibility follows the keyboard window rather than "a field is focused": some apps keep a focused
  * field with no keyboard (e.g. launcher search), and some editors (WebView, Flutter…) don't report
  * their fields as editable. Hidden on password fields and while our own keyboard is active.
+ * Position only changes once the keyboard has settled, so it doesn't jump around while you type.
  */
 class OverlayService : AccessibilityService() {
 
-    private enum class State { IDLE, RECORDING, WORKING }
+    private enum class State { IDLE, RECORDING, PAUSED, WORKING }
 
     private lateinit var prefs: Prefs
     private lateinit var recorder: Recorder
@@ -50,9 +56,14 @@ class OverlayService : AccessibilityService() {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
-    private var bubble: ImageView? = null
+    private var root: LinearLayout? = null
+    private lateinit var micBtn: ImageView
+    private lateinit var pauseBtn: ImageView
+    private lateinit var binBtn: ImageView
+    private lateinit var wave: WaveformView
+
     private val params = WindowManager.LayoutParams(
-        0, 0,
+        WindowManager.LayoutParams.WRAP_CONTENT, 0,
         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         // Not focusable: tapping the bubble must not steal focus from the text field.
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -64,20 +75,25 @@ class OverlayService : AccessibilityService() {
     private var state = State.IDLE
     private var generation = 0
     private var dragging = false
-    /** Top edge of the keyboard window in screen coordinates, when known. */
+
+    /** Top edge of the keyboard window (screen coordinates) that the bubble is placed against. */
     private var keyboardTop = -1
+    /** A different keyboard top seen once; adopted only if the next check agrees (debounce). */
+    private var candidateTop = -1
+    /** Consecutive checks that found no keyboard; hide only after two, to ride out flicker. */
+    private var missingChecks = 0
 
     /** Field the current dictation will go into (may be null for editors that hide their nodes). */
     private var target: AccessibilityNodeInfo? = null
     private var targetPackage: String? = null
-    /** Last dictation that couldn't be inserted; long-press the bubble to retry. */
+    /** Last dictation that couldn't be inserted; long-press the mic to retry. */
     private var pendingText: String? = null
 
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key != null && key.startsWith("overlay_")) main.post { applyStyle(); updateVisibility() }
     }
 
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
+    private fun dp(v: Number) = (v.toFloat() * resources.displayMetrics.density).roundToInt()
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -85,11 +101,17 @@ class OverlayService : AccessibilityService() {
         recorder = Recorder(this)
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         prefs.registerListener(prefListener)
-        createBubble()
+        createViews()
         scheduleCheck()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // Typing inside the keyboard fires clicks/updates from the keyboard's own window; those
+        // never change whether or where the bubble belongs, and re-checking on every key is what
+        // made it jitter. Window changes from the keyboard still count (it opened/closed/resized).
+        if (event != null && event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
+            event.packageName?.toString() == currentImePackage()
+        ) return
         scheduleCheck()
     }
 
@@ -111,12 +133,12 @@ class OverlayService : AccessibilityService() {
         if (::prefs.isInitialized) prefs.unregisterListener(prefListener)
         if (::recorder.isInitialized) recorder.cancel()
         generation++
-        bubble?.let { if (shown) runCatching { wm.removeView(it) } }
+        root?.let { if (shown) runCatching { wm.removeView(it) } }
         shown = false
-        bubble = null
+        root = null
     }
 
-    // --- Showing / hiding ---------------------------------------------------------------------
+    // --- Showing / hiding / placing ---------------------------------------------------------------
 
     private val check = Runnable { updateVisibility() }
     private val settleCheck = Runnable { updateVisibility() }
@@ -124,31 +146,50 @@ class OverlayService : AccessibilityService() {
     private fun scheduleCheck() {
         main.removeCallbacks(check)
         main.removeCallbacks(settleCheck)
-        main.postDelayed(check, 100)
-        main.postDelayed(settleCheck, 450) // again once the keyboard's slide-in animation settles
+        main.postDelayed(check, 120)
+        main.postDelayed(settleCheck, 500) // again once the keyboard's slide-in animation settles
     }
 
     private fun updateVisibility() {
         if (dragging) return
         val kb = keyboardBounds()
-        if (kb != null) keyboardTop = kb.top
+        if (kb == null) missingChecks++ else missingChecks = 0
+        if (kb != null) trackKeyboardTop(kb.top)
         if (state != State.IDLE) {
-            // Busy: stay visible even if the keyboard closed, so the user can stop/see progress.
+            // Busy: stay put and visible even if the keyboard closed, so the user can finish.
             show(true)
             return
         }
-        val visible = prefs.overlayEnabled && kb != null && !ourKeyboardActive() && !focusIsPassword()
+        val keyboardUp = kb != null || (shown && missingChecks < 2)
+        val visible = prefs.overlayEnabled && keyboardUp && !ourKeyboardActive() && !focusIsPassword()
         if (visible) place()
         show(visible)
     }
 
-    /** Bounds of the on-screen keyboard window, or null if no keyboard is showing. */
+    /**
+     * Moves to a new keyboard top only when two checks in a row agree and it changed by more than
+     * a few dp. Keyboards briefly report odd bounds while animating or showing key popups.
+     */
+    private fun trackKeyboardTop(top: Int) {
+        if (keyboardTop < 0) { keyboardTop = top; candidateTop = -1; return }
+        if (abs(top - keyboardTop) <= dp(6)) { candidateTop = -1; return }
+        if (candidateTop >= 0 && abs(top - candidateTop) <= dp(6)) {
+            keyboardTop = top
+            candidateTop = -1
+        } else {
+            candidateTop = top
+            main.removeCallbacks(settleCheck)
+            main.postDelayed(settleCheck, 300)
+        }
+    }
+
+    /** Bounds of the on-screen keyboard (its largest window), or null if none is showing. */
     private fun keyboardBounds(): Rect? {
         val ws = try { windows } catch (e: Exception) { emptyList<AccessibilityWindowInfo>() }
-        val ime = ws.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } ?: return null
-        val r = Rect().also { ime.getBoundsInScreen(it) }
-        // A collapsed/hidden keyboard window can linger with a tiny height.
-        return r.takeIf { it.height() > dp(80) }
+        return ws.filter { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+            .map { w -> Rect().also { w.getBoundsInScreen(it) } }
+            .filter { it.height() > dp(80) } // a collapsed keyboard window can linger, tiny
+            .maxByOrNull { it.width() * it.height() }
     }
 
     private fun focusedInput(): AccessibilityNodeInfo? =
@@ -156,64 +197,129 @@ class OverlayService : AccessibilityService() {
 
     private fun focusIsPassword() = focusedInput()?.isPassword == true
 
-    private fun ourKeyboardActive(): Boolean =
-        Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.startsWith("$packageName/") == true
+    private fun currentImeId(): String? =
+        Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+
+    private fun currentImePackage(): String? = currentImeId()?.substringBefore('/')
+
+    private fun ourKeyboardActive(): Boolean = currentImePackage() == packageName
+
+    private fun size() = dp(prefs.overlaySizeDp)
+    private fun gap() = (size() * 0.16f).roundToInt()
+    private fun waveWidth() = (size() * 2.3f).roundToInt()
+
+    /** Width of the window: one button when idle, the whole control row while recording. */
+    private fun currentWidth(): Int =
+        if (expanded()) 3 * size() + waveWidth() + 3 * gap() else size()
+
+    private fun expanded() = state == State.RECORDING || state == State.PAUSED
 
     /** Positions the bubble just above the keyboard, using the remembered offsets. */
     private fun place() {
-        val size = dp(prefs.overlaySizeDp)
-        val top = if (keyboardTop > 0) keyboardTop else resources.displayMetrics.heightPixels / 2
+        val size = size()
+        val dm = resources.displayMetrics
+        val top = if (keyboardTop > 0) keyboardTop else dm.heightPixels / 2
         val y = (top - size - dp(prefs.overlayLiftDp)).coerceAtLeast(0)
-        val x = dp(prefs.overlayRightDp).coerceIn(0, (resources.displayMetrics.widthPixels - size).coerceAtLeast(0))
-        if (params.x != x || params.y != y || params.width != size) {
-            params.x = x; params.y = y; params.width = size; params.height = size
-            if (shown) runCatching { wm.updateViewLayout(bubble, params) }
+        // Gravity END: x is the gap to the right edge. Keep the whole (possibly expanded) row on screen.
+        val x = dp(prefs.overlayRightDp).coerceIn(0, (dm.widthPixels - currentWidth()).coerceAtLeast(0))
+        if (params.x != x || params.y != y || params.height != size) {
+            params.x = x; params.y = y; params.height = size
+            if (shown) runCatching { wm.updateViewLayout(root, params) }
         }
     }
 
     private fun show(visible: Boolean) {
-        val b = bubble ?: return
+        val r = root ?: return
         if (visible == shown) return
         if (visible) {
-            if (params.width == 0) place()
-            runCatching { wm.addView(b, params) }.onSuccess { shown = true }
+            if (params.height == 0) place()
+            runCatching { wm.addView(r, params) }.onSuccess { shown = true }
         } else {
-            runCatching { wm.removeView(b) }
+            runCatching { wm.removeView(r) }
             shown = false
         }
     }
 
-    private fun createBubble() {
-        val b = ImageView(this).apply {
-            setImageResource(R.drawable.ic_mic)
-            scaleType = ImageView.ScaleType.FIT_CENTER
+    private fun circleButton(icon: Int, desc: Int) = ImageView(this).apply {
+        setImageResource(icon)
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        elevation = dp(4).toFloat()
+        contentDescription = getString(desc)
+    }
+
+    private fun createViews() {
+        pauseBtn = circleButton(R.drawable.ic_stop, R.string.overlay_pause).apply { setOnClickListener { togglePause() } }
+        wave = WaveformView(this).apply {
             elevation = dp(4).toFloat()
-            contentDescription = getString(R.string.dictate)
+            contentDescription = getString(R.string.overlay_waveform)
         }
-        b.setOnTouchListener(DragOrTap())
-        bubble = b
+        binBtn = circleButton(R.drawable.ic_delete, R.string.overlay_discard).apply { setOnClickListener { discard() } }
+        micBtn = circleButton(R.drawable.ic_mic, R.string.dictate).apply { setOnTouchListener(DragOrTap()) }
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            // Room for the buttons' shadows; the window itself stays transparent.
+            clipChildren = false
+            clipToPadding = false
+            addView(pauseBtn); addView(wave); addView(binBtn); addView(micBtn)
+        }
         applyStyle()
     }
 
-    /** Colour, opacity and size from settings; red while recording. */
+    /** Colours, opacity, sizes and which controls show, from settings and the current state. */
     private fun applyStyle() {
-        val b = bubble ?: return
-        val color = if (state == State.RECORDING) RECORDING_COLOR else prefs.overlayColor
-        b.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
-        b.imageTintList = android.content.res.ColorStateList.valueOf(iconColorFor(color))
-        b.alpha = when (state) {
+        val r = root ?: return
+        val size = size()
+        val gap = gap()
+        val color = prefs.overlayColor
+        val onColor = iconColorFor(color)
+        fun LinearLayout.LayoutParams.withGap() = apply { marginEnd = gap }
+
+        val oval = { c: Int -> GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) } }
+        val pad = (size * 0.27f).roundToInt()
+        listOf(pauseBtn, binBtn, micBtn).forEach { it.setPadding(pad, pad, pad, pad) }
+
+        pauseBtn.layoutParams = LinearLayout.LayoutParams(size, size).withGap()
+        pauseBtn.background = oval(color)
+        pauseBtn.imageTintList = ColorStateList.valueOf(onColor)
+        // Recording: ■ (tap to pause). Paused: ⏸ (tap to carry on).
+        pauseBtn.setImageResource(if (state == State.PAUSED) R.drawable.ic_pause else R.drawable.ic_stop)
+        pauseBtn.contentDescription = getString(if (state == State.PAUSED) R.string.overlay_resume else R.string.overlay_pause)
+
+        wave.layoutParams = LinearLayout.LayoutParams(waveWidth(), size).withGap()
+        wave.background = GradientDrawable().apply { cornerRadius = size / 2f; setColor(color) }
+        wave.barColor = onColor
+        wave.dimmed = state == State.PAUSED
+
+        binBtn.layoutParams = LinearLayout.LayoutParams(size, size).withGap()
+        binBtn.background = oval(color)
+        binBtn.imageTintList = ColorStateList.valueOf(onColor)
+
+        micBtn.layoutParams = LinearLayout.LayoutParams(size, size)
+        if (expanded()) {
+            // The mic becomes the accept button: white with a dark tick, like a "send".
+            micBtn.background = oval(ACCEPT_COLOR)
+            micBtn.imageTintList = ColorStateList.valueOf(iconColorFor(ACCEPT_COLOR))
+            micBtn.setImageResource(R.drawable.ic_check)
+            micBtn.contentDescription = getString(R.string.overlay_accept)
+        } else {
+            micBtn.background = oval(color)
+            micBtn.imageTintList = ColorStateList.valueOf(onColor)
+            micBtn.setImageResource(R.drawable.ic_mic)
+            micBtn.contentDescription = getString(R.string.dictate)
+        }
+
+        val extras = if (expanded()) View.VISIBLE else View.GONE
+        pauseBtn.visibility = extras; wave.visibility = extras; binBtn.visibility = extras
+        r.alpha = when (state) {
             State.IDLE -> prefs.overlayOpacity / 100f
-            State.RECORDING -> 1f
+            State.RECORDING, State.PAUSED -> 1f
             State.WORKING -> 0.55f
         }
-        val pad = (dp(prefs.overlaySizeDp) * 0.27f).roundToInt()
-        b.setPadding(pad, pad, pad, pad)
-        b.setImageResource(if (state == State.RECORDING) R.drawable.ic_stop else R.drawable.ic_mic)
-        b.contentDescription = getString(if (state == State.RECORDING) R.string.stop else R.string.dictate)
+        r.requestLayout()
         if (shown) place()
     }
 
-    /** Drag moves the bubble (remembered relative to the keyboard); a tap toggles recording. */
+    /** Drag moves the bubble (remembered relative to the keyboard); a tap starts or accepts. */
     private inner class DragOrTap : View.OnTouchListener {
         private val slop = ViewConfiguration.get(this@OverlayService).scaledTouchSlop
         private var downX = 0f
@@ -228,12 +334,13 @@ class OverlayService : AccessibilityService() {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.rawX; downY = e.rawY; startX = params.x; startY = params.y; dragging = false
                     longPressed = false
-                    main.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+                    if (state == State.IDLE) main.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX
                     val dy = e.rawY - downY
-                    if (!dragging && !longPressed && (abs(dx) > slop || abs(dy) > slop)) {
+                    // Only the idle bubble can be dragged; while recording a wobble is still a tap.
+                    if (!dragging && !longPressed && state == State.IDLE && (abs(dx) > slop || abs(dy) > slop)) {
                         dragging = true
                         main.removeCallbacks(longPress)
                     }
@@ -241,7 +348,7 @@ class OverlayService : AccessibilityService() {
                         val dm = resources.displayMetrics
                         params.x = (startX - dx).toInt().coerceIn(0, dm.widthPixels - v.width) // gravity END
                         params.y = (startY + dy).toInt().coerceIn(0, dm.heightPixels - v.height)
-                        runCatching { wm.updateViewLayout(v, params) }
+                        runCatching { wm.updateViewLayout(root, params) }
                     }
                 }
                 MotionEvent.ACTION_UP -> {
@@ -257,7 +364,7 @@ class OverlayService : AccessibilityService() {
                         }
                     } else {
                         v.performClick()
-                        onTapped()
+                        onMicTapped()
                     }
                 }
                 MotionEvent.ACTION_CANCEL -> {
@@ -271,10 +378,10 @@ class OverlayService : AccessibilityService() {
 
     // --- Dictation ------------------------------------------------------------------------------
 
-    private fun onTapped() {
+    private fun onMicTapped() {
         when (state) {
             State.IDLE -> startRecording()
-            State.RECORDING -> stopAndTranscribe()
+            State.RECORDING, State.PAUSED -> accept()
             State.WORKING -> Unit
         }
     }
@@ -300,15 +407,41 @@ class OverlayService : AccessibilityService() {
         }
         target = focusedInput()
         targetPackage = target?.packageName?.toString()
+        wave.clear()
+        val gen = generation
         try {
-            recorder.start(onAutoStop = { if (state == State.RECORDING) stopAndTranscribe() })
+            recorder.start(
+                onAutoStop = { if (state == State.RECORDING) accept() },
+                onLevel = { lvl -> if (gen == generation && expanded()) wave.push(lvl) },
+            )
         } catch (e: Exception) {
             toast(getString(R.string.status_mic_error)); return
         }
         setState(State.RECORDING)
     }
 
-    private fun stopAndTranscribe() {
+    private fun togglePause() {
+        when (state) {
+            State.RECORDING -> { recorder.paused = true; setState(State.PAUSED) }
+            State.PAUSED -> { recorder.paused = false; setState(State.RECORDING) }
+            else -> Unit
+        }
+    }
+
+    /** Bin: throw the recording away. */
+    private fun discard() {
+        if (!expanded()) return
+        recorder.cancel()
+        generation++
+        target = null
+        setState(State.IDLE)
+        toast(getString(R.string.overlay_discarded))
+        updateVisibility()
+    }
+
+    /** Tick (or silence): stop, transcribe and insert. */
+    private fun accept() {
+        recorder.paused = false
         val audio = recorder.stop()
         if (audio == null) {
             setState(State.IDLE); updateVisibility()
@@ -405,7 +538,7 @@ class OverlayService : AccessibilityService() {
     }
 
     companion object {
-        private const val RECORDING_COLOR = 0xFFE5484D.toInt()
+        private const val ACCEPT_COLOR = 0xFFF5F3EA.toInt()
 
         /** White icon on dark colours, dark icon on light ones. */
         fun iconColorFor(color: Int): Int {
