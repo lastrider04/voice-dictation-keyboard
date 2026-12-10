@@ -80,11 +80,13 @@ only moves once the keyboard has settled, so it stays still while you type.
 
 Tap the mic and it opens out into recording controls:
 
-| ■ / ⏸ | 〰️ waveform | 🗑 | ✓ |
-|---|---|---|---|
-| Pause. While paused it shows ⏸; tap again to carry on | Live audio level | Discard the recording | Accept: transcribe and insert at the cursor (where the mic was) |
+| ■ pause | 〰️ waveform | ✓ accept |
+|---|---|---|
+| Pauses recording | Live audio level | Transcribe and insert at the cursor (where the mic was) |
 
-Stopping talking for about 3 seconds also accepts (not while paused).
+While paused the left button shows ⏸ and the ✓ turns into a red 🗑 that discards the
+recording. Tap ⏸ to carry on recording and the ✓ comes back. Stopping talking also accepts
+(after 3 s, or 6 s in rambling mode; never while paused).
 
 The **Floating mic** settings section has a show/hide switch, opacity (20–100 %), size
 (36–80 dp) and colour swatches, with a live preview.
@@ -107,9 +109,18 @@ The **Floating mic** settings section has a show/hide switch, opacity (20–100 
   whether you meant a command or the words themselves, so "the traffic came to a full stop"
   stays as written. The fixed rules for this are always added after your editable cleanup
   prompt.
-- **Cleanup off:** a simple local converter handles the punctuation and line-break commands.
-  It's on by default and can be turned off in settings. It has no context, so it always
-  treats them as commands.
+- **Editing by voice (cleanup on):** "start again" throws away everything said before it.
+  "Scratch that" removes what you just said. "Remove the bit about the budget" removes that
+  content wherever it was. "Replace Tuesday with Wednesday" swaps words. Corrections such as
+  "Friday, no actually Monday" keep only the corrected version.
+- **Rambling mode** (on by default, needs cleanup): talk freely, think out loud, repeat
+  yourself and change your mind. The LLM turns it into clear, well-ordered text in your voice.
+  It keeps every point, fact and number, drops the repetition and abandoned ideas, and keeps
+  only your final position. Auto-stop waits for 6 seconds of silence instead of 3, so you can
+  pause to think.
+- **Cleanup off:** a simple local converter handles the punctuation and line-break commands,
+  plus "start again" and "scratch that" (removes the previous sentence). It's on by default
+  and can be turned off in settings. It has no context, so it always treats them as commands.
 - **Formatting output** (setting "Formatting in apps", default *Auto*):
   - Most apps get real **bold**, *italic* and ~~strikethrough~~ text, where the text field
     supports it. Plain fields just get the text.

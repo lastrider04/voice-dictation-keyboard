@@ -37,8 +37,9 @@ import kotlin.math.roundToInt
  * relative to the keyboard). If a field refuses the text, long-press the mic to retry.
  *
  * Tapping the mic expands it into recording controls, growing leftwards so the accept button sits
- * where the mic was:  [ ■ pause | waveform | 🗑 discard | ✓ accept ].  While paused the left
- * button shows ⏸; tap it to carry on recording. Stopping talking for ~3 s also accepts.
+ * where the mic was:  [ ■ pause | waveform | ✓ accept ].  Pausing turns the left button into ⏸
+ * and the ✓ into a red 🗑 (discard); tapping ⏸ carries on recording and brings the ✓ back.
+ * Stopping talking for a few seconds also accepts (never while paused).
  *
  * Visibility follows the keyboard window rather than "a field is focused": some apps keep a focused
  * field with no keyboard (e.g. launcher search), and some editors (WebView, Flutter…) don't report
@@ -59,7 +60,6 @@ class OverlayService : AccessibilityService() {
     private var root: LinearLayout? = null
     private lateinit var micBtn: ImageView
     private lateinit var pauseBtn: ImageView
-    private lateinit var binBtn: ImageView
     private lateinit var wave: WaveformView
 
     private val params = WindowManager.LayoutParams(
@@ -210,7 +210,7 @@ class OverlayService : AccessibilityService() {
 
     /** Width of the window: one button when idle, the whole control row while recording. */
     private fun currentWidth(): Int =
-        if (expanded()) 3 * size() + waveWidth() + 3 * gap() else size()
+        if (expanded()) 2 * size() + waveWidth() + 2 * gap() else size()
 
     private fun expanded() = state == State.RECORDING || state == State.PAUSED
 
@@ -253,14 +253,13 @@ class OverlayService : AccessibilityService() {
             elevation = dp(4).toFloat()
             contentDescription = getString(R.string.overlay_waveform)
         }
-        binBtn = circleButton(R.drawable.ic_delete, R.string.overlay_discard).apply { setOnClickListener { discard() } }
         micBtn = circleButton(R.drawable.ic_mic, R.string.dictate).apply { setOnTouchListener(DragOrTap()) }
         root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             // Room for the buttons' shadows; the window itself stays transparent.
             clipChildren = false
             clipToPadding = false
-            addView(pauseBtn); addView(wave); addView(binBtn); addView(micBtn)
+            addView(pauseBtn); addView(wave); addView(micBtn)
         }
         applyStyle()
     }
@@ -276,7 +275,7 @@ class OverlayService : AccessibilityService() {
 
         val oval = { c: Int -> GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) } }
         val pad = (size * 0.27f).roundToInt()
-        listOf(pauseBtn, binBtn, micBtn).forEach { it.setPadding(pad, pad, pad, pad) }
+        listOf(pauseBtn, micBtn).forEach { it.setPadding(pad, pad, pad, pad) }
 
         pauseBtn.layoutParams = LinearLayout.LayoutParams(size, size).withGap()
         pauseBtn.background = oval(color)
@@ -290,26 +289,20 @@ class OverlayService : AccessibilityService() {
         wave.barColor = onColor
         wave.dimmed = state == State.PAUSED
 
-        binBtn.layoutParams = LinearLayout.LayoutParams(size, size).withGap()
-        binBtn.background = oval(color)
-        binBtn.imageTintList = ColorStateList.valueOf(onColor)
-
+        // The mic button changes role: mic (idle) → ✓ accept (recording) → 🗑 discard (paused).
         micBtn.layoutParams = LinearLayout.LayoutParams(size, size)
-        if (expanded()) {
-            // The mic becomes the accept button: white with a dark tick, like a "send".
-            micBtn.background = oval(ACCEPT_COLOR)
-            micBtn.imageTintList = ColorStateList.valueOf(iconColorFor(ACCEPT_COLOR))
-            micBtn.setImageResource(R.drawable.ic_check)
-            micBtn.contentDescription = getString(R.string.overlay_accept)
-        } else {
-            micBtn.background = oval(color)
-            micBtn.imageTintList = ColorStateList.valueOf(onColor)
-            micBtn.setImageResource(R.drawable.ic_mic)
-            micBtn.contentDescription = getString(R.string.dictate)
+        val (micColor, micIcon, micDesc) = when (state) {
+            State.RECORDING -> Triple(color, R.drawable.ic_check, R.string.overlay_accept)
+            State.PAUSED -> Triple(DISCARD_COLOR, R.drawable.ic_delete, R.string.overlay_discard)
+            else -> Triple(color, R.drawable.ic_mic, R.string.dictate)
         }
+        micBtn.background = oval(micColor)
+        micBtn.imageTintList = ColorStateList.valueOf(iconColorFor(micColor))
+        micBtn.setImageResource(micIcon)
+        micBtn.contentDescription = getString(micDesc)
 
         val extras = if (expanded()) View.VISIBLE else View.GONE
-        pauseBtn.visibility = extras; wave.visibility = extras; binBtn.visibility = extras
+        pauseBtn.visibility = extras; wave.visibility = extras
         r.alpha = when (state) {
             State.IDLE -> prefs.overlayOpacity / 100f
             State.RECORDING, State.PAUSED -> 1f
@@ -381,7 +374,8 @@ class OverlayService : AccessibilityService() {
     private fun onMicTapped() {
         when (state) {
             State.IDLE -> startRecording()
-            State.RECORDING, State.PAUSED -> accept()
+            State.RECORDING -> accept()
+            State.PAUSED -> discard()
             State.WORKING -> Unit
         }
     }
@@ -413,6 +407,7 @@ class OverlayService : AccessibilityService() {
             recorder.start(
                 onAutoStop = { if (state == State.RECORDING) accept() },
                 onLevel = { lvl -> if (gen == generation && expanded()) wave.push(lvl) },
+                silenceStopMs = prefs.silenceStopMs,
             )
         } catch (e: Exception) {
             toast(getString(R.string.status_mic_error)); return
@@ -538,7 +533,7 @@ class OverlayService : AccessibilityService() {
     }
 
     companion object {
-        private const val ACCEPT_COLOR = 0xFFF5F3EA.toInt()
+        private const val DISCARD_COLOR = 0xFFE5484D.toInt()
 
         /** White icon on dark colours, dark icon on light ones. */
         fun iconColorFor(color: Int): Int {

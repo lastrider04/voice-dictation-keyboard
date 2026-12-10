@@ -67,6 +67,15 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(K_SPOKEN_COMMANDS, true)
         set(v) = sp.edit().putBoolean(K_SPOKEN_COMMANDS, v).apply()
 
+    /** Rambling mode: the cleanup LLM organises long, unstructured talk, and auto-stop waits longer. */
+    var rambleMode: Boolean
+        get() = sp.getBoolean(K_RAMBLE, true)
+        set(v) = sp.edit().putBoolean(K_RAMBLE, v).apply()
+
+    /** Silence (ms) after speech that ends a recording. */
+    val silenceStopMs: Long
+        get() = if (rambleMode && cleanupEnabled) 6_000L else 3_000L
+
     var formatStyle: FormatStyle
         get() = FormatStyle.fromName(sp.getString(K_FORMAT_STYLE, null))
         set(v) = sp.edit().putString(K_FORMAT_STYLE, v.name).apply()
@@ -138,6 +147,7 @@ class Prefs(context: Context) {
         private const val K_CLEANUP_PROMPT = "cleanup_prompt"
         private const val K_SPOKEN_COMMANDS = "spoken_commands"
         private const val K_FORMAT_STYLE = "format_style"
+        private const val K_RAMBLE = "ramble_mode"
         private const val K_OVERLAY_ENABLED = "overlay_enabled"
         private const val K_OVERLAY_OPACITY = "overlay_opacity"
         private const val K_OVERLAY_COLOR = "overlay_color"

@@ -142,6 +142,20 @@
             android:text="@string/cleanup_help"
             android:textSize="12sp" />
 
+        <Switch
+            android:id="@+id/ramble_mode"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="@string/label_ramble_mode" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="@string/ramble_help"
+            android:textSize="12sp" />
+
         <LinearLayout
             android:id="@+id/cleanup_model_group"
             android:layout_width="match_parent"

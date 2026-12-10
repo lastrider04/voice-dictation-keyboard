@@ -31,8 +31,36 @@ object SpokenCommands {
         Rule("comma", ",", absorbBefore = true, capitalizeNext = false),
     )
 
-    fun apply(text: String): String {
+    /** "start again" / "start over": everything up to and including the last one is dropped. */
+    private val startAgain = Regex(
+        "\\b(?:(?:let me|let's|lets|i'll|ok(?:ay)?,?)\\s+)?start (?:again|over)\\b[,.;:!?]*\\s*",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** "scratch that" / "delete that": removes the sentence (or clause) said just before it. */
+    private val scratchThat = Regex("\\b(?:scratch|delete) that\\b[,.;:!?]*", RegexOption.IGNORE_CASE)
+
+    /** The simple, context-free versions of the editing commands (LLM cleanup does far more). */
+    fun applyEdits(text: String): String {
         var s = text
+        startAgain.findAll(s).lastOrNull()?.let { s = s.substring(it.range.last + 1) }
+        while (true) {
+            val m = scratchThat.find(s) ?: break
+            val before = s.substring(0, m.range.first).trimEnd()
+            // Back to the end of the previous sentence (or clause, if the text so far is one sentence).
+            val body = before.trimEnd('.', '!', '?', ',', ';', ':', ' ')
+            var cut = body.indexOfLast { it == '.' || it == '!' || it == '?' || it == '\n' } + 1
+            if (cut == 0) cut = body.indexOfLast { it == ',' || it == ';' } + 1
+            val kept = before.substring(0, cut).trimEnd()
+            s = kept + (if (kept.isEmpty()) "" else " ") + s.substring(m.range.last + 1).trimStart()
+        }
+        if (s == text) return text
+        s = s.trim()
+        return s.replaceFirstChar { it.uppercaseChar() }
+    }
+
+    fun apply(text: String): String {
+        var s = applyEdits(text)
         for (rule in rules) {
             val rep = rule.replacement + (if (rule.capitalizeNext) CAP.toString() else "") +
                 (if (rule.replacement.endsWith("\n")) "" else " ")

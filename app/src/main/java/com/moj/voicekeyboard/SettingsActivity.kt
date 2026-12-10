@@ -46,6 +46,7 @@ class SettingsActivity : Activity() {
     private lateinit var cleanupEnabled: CompoundButton
     private lateinit var cleanupModelHelp: View
     private lateinit var spokenCommands: CompoundButton
+    private lateinit var rambleMode: CompoundButton
     private lateinit var formatStyle: Spinner
     private lateinit var cleanupModel: EditText
     private lateinit var cleanupPrompt: EditText
@@ -69,6 +70,7 @@ class SettingsActivity : Activity() {
         cleanupEnabled = findViewById(R.id.cleanup_enabled)
         cleanupModelHelp = findViewById(R.id.cleanup_model_help)
         spokenCommands = findViewById(R.id.spoken_commands)
+        rambleMode = findViewById(R.id.ramble_mode)
         formatStyle = findViewById(R.id.format_style)
         cleanupModel = findViewById(R.id.cleanup_model)
         cleanupPrompt = findViewById(R.id.cleanup_prompt)
@@ -125,6 +127,8 @@ class SettingsActivity : Activity() {
         cleanupEnabled.isChecked = prefs.cleanupEnabled
         cleanupPrompt.setText(prefs.cleanupPrompt)
         spokenCommands.isChecked = prefs.spokenCommands
+        rambleMode.isChecked = prefs.rambleMode
+        rambleMode.setOnCheckedChangeListener { _, checked -> prefs.rambleMode = checked }
         formatStyle.adapter = ArrayAdapter(
             this, android.R.layout.simple_spinner_dropdown_item, FormatStyle.entries.map { it.label },
         )
@@ -251,6 +255,7 @@ class SettingsActivity : Activity() {
         prefs.cleanupEnabled = cleanupEnabled.isChecked
         prefs.cleanupPrompt = cleanupPrompt.text.toString()
         prefs.spokenCommands = spokenCommands.isChecked
+        prefs.rambleMode = rambleMode.isChecked
         prefs.formatStyle = FormatStyle.entries[formatStyle.selectedItemPosition.coerceAtLeast(0)]
     }
 

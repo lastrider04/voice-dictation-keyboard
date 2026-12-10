@@ -92,8 +92,25 @@ class SpeechApi(
             - Spoken punctuation: "full stop" or "period" → ".", "comma" → ",", "question mark" → "?", "exclamation mark" → "!", "colon" → ":", "semicolon" → ";", "dash" → " – ", "open quote"/"close quote" → quotation marks, "open bracket"/"close bracket" → parentheses.
             - "new line" → a line break. "new paragraph" → a blank line.
             - Formatting requests such as "make that bold", "put those last three words in italics", "bold the word urgent", "strike that out", "bullet points: …", "numbered list: …". Apply them using ONLY this markup: **bold**, _italic_, ~~strikethrough~~, lines starting with "- " for bullet points, lines starting with "1. ", "2. " for numbered lists.
-            - "scratch that" or "delete that" removes the phrase said just before it.
+            - Editing commands. Apply them, then leave them out:
+              - "start again", "start over" or "let me start again": discard everything said before it and keep only what follows.
+              - "scratch that", "delete that" or "remove that": remove the sentence or phrase said just before it.
+              - "remove the bit about …", "take out the part about …", "drop the sentence about …": remove that content, wherever it was said.
+              - "replace … with …", "change … to …", "instead of … say …": make that replacement in the text said before it.
+              - Self-corrections such as "Friday, no actually Monday", "Tuesday, sorry, I mean Wednesday", "ten, no, twelve people": keep only the corrected version.
             Treat words as commands only when they are clearly addressed to the dictation, not when they are part of the message: "the traffic came to a full stop" keeps the words "full stop"; "I wrote it in bold letters" is not a formatting command. Once a command is applied, do not write the command words. Use no other markup (no headings, no code blocks, no links), and do not wrap the result in quotes.
+        """.trimIndent()
+
+        /**
+         * Added to the style prompt in rambling mode: turn long, unstructured talk into what the
+         * speaker meant, without losing content or inventing any.
+         */
+        val RAMBLE_RULES = """
+            Rambling mode. The speaker may think out loud: repeat themselves, wander off and come back, change their mind, and say things in no particular order. Work out what they actually mean and write it as clear, well-ordered text in their own voice:
+            - Keep every distinct point, fact, name, number, date and request. Do not summarise detail away and do not add anything they didn't say.
+            - Drop repetition, thinking-out-loud ("hmm, what else", "where was I", "let me think"), and ideas they abandoned. When they change their mind, keep only their final position.
+            - Put related points together in a sensible order. Use short paragraphs; use a bullet list only when they are listing several separate items.
+            - Keep their tone and person (I/we/you). If it is a message to someone, write it as that message.
         """.trimIndent()
 
         fun cleanupSystemPrompt(stylePrompt: String): String =

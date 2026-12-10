@@ -24,6 +24,30 @@ class SpokenCommandsTest {
     }
 
     @Test
+    fun startAgainDropsEverythingBefore() {
+        assertEquals("Hi Sam, are you free Monday?", SpokenCommands.apply("Hey so um, no, start again. Hi Sam, are you free Monday?"))
+        assertEquals("Third try.", SpokenCommands.apply("One. Start over. Two. Let me start again, third try."))
+    }
+
+    @Test
+    fun scratchThatRemovesThePreviousSentence() {
+        assertEquals(
+            "I'll be there at six. Bring snacks.",
+            SpokenCommands.apply("I'll be there at six. I might be late. Scratch that. Bring snacks."),
+        )
+    }
+
+    @Test
+    fun scratchThatInOneSentenceRemovesTheLastClause() {
+        assertEquals("Thanks for coming, see you soon.", SpokenCommands.apply("Thanks for coming, it was boring, delete that, see you soon."))
+    }
+
+    @Test
+    fun scratchThatAtTheStartLeavesTheRest() {
+        assertEquals("Hello there.", SpokenCommands.apply("Something wrong. Scratch that. Hello there."))
+    }
+
+    @Test
     fun semicolonIsNotAColon() {
         assertEquals("One; two: three", SpokenCommands.apply("one semicolon two colon three"))
     }

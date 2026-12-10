@@ -61,7 +61,9 @@
     <string name="label_spoken_commands">Spoken punctuation when cleanup is off (\"full stop\", \"comma\", \"new line\"…)</string>
     <string name="label_format_style">Formatting (\"make that bold\"…) in apps</string>
     <string name="cleanup_model_help_chat">Leave blank to let the transcription model clean up in the same request (fastest). Set a chat model (e.g. a Gemini Flash model) for more reliable formatting commands.</string>
-    <string name="cleanup_help">Cleanup understands spoken punctuation (\"full stop\", \"new paragraph\"), formatting (\"put those words in bold\", \"bullet points\") and \"scratch that\", telling commands apart from what you mean to write.</string>
+    <string name="cleanup_help">Cleanup understands spoken punctuation (\"full stop\", \"new paragraph\"), formatting (\"put those words in bold\", \"bullet points\") and edits: \"start again\", \"scratch that\", \"remove the bit about…\", \"replace X with Y\", and corrections like \"Friday, no, Monday\". It tells commands apart from what you mean to write.</string>
+    <string name="label_ramble_mode">Rambling mode</string>
+    <string name="ramble_help">Talk freely: think out loud, repeat yourself, change your mind. Cleanup turns it into clear, well-ordered text, keeping every point. Recording waits 6 seconds of silence instead of 3, so you can pause to think. Needs cleanup on.</string>
     <string name="label_language">Language hint (e.g. en; blank = auto)</string>
     <string name="btn_choose">Choose…</string>
     <string name="loading_models">Loading models…</string>

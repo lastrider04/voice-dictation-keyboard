@@ -37,7 +37,8 @@ class Dictation(private val api: SpeechApi = SpeechApi()) {
                     cleanupModel = p.cleanupModel,
                     language = prefs.language.ifBlank { null },
                     cleanup = prefs.cleanupEnabled,
-                    stylePrompt = prefs.cleanupPrompt,
+                    stylePrompt = prefs.cleanupPrompt +
+                        (if (prefs.rambleMode) "\n\n" + SpeechApi.RAMBLE_RULES else ""),
                     spokenCommands = prefs.spokenCommands,
                 )
             }

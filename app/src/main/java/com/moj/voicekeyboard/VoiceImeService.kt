@@ -121,7 +121,7 @@ class VoiceImeService : InputMethodService() {
             return
         }
         try {
-            recorder.start(onAutoStop = { if (state == State.RECORDING) stopAndTranscribe() })
+            recorder.start(onAutoStop = { if (state == State.RECORDING) stopAndTranscribe() }, silenceStopMs = prefs.silenceStopMs)
         } catch (e: Exception) {
             setStatus(getString(R.string.status_mic_error))
             return

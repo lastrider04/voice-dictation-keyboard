@@ -36,7 +36,7 @@ class Recorder(private val context: Context) {
      * main thread about 20 times a second, for a live waveform.
      */
     @SuppressLint("MissingPermission") // checked by the caller before starting
-    fun start(onAutoStop: () -> Unit, onLevel: ((Float) -> Unit)? = null) {
+    fun start(onAutoStop: () -> Unit, onLevel: ((Float) -> Unit)? = null, silenceStopMs: Long = 3_000L) {
         check(thread == null) { "Already recording" }
         val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (minBuf <= 0) throw IllegalStateException("Unsupported audio format")
@@ -64,13 +64,13 @@ class Recorder(private val context: Context) {
         failed = false
         paused = false
         running = true
-        thread = Thread({ loop(record, raf, onAutoStop, onLevel) }, "recorder").apply { start() }
+        thread = Thread({ loop(record, raf, onAutoStop, onLevel, silenceStopMs) }, "recorder").apply { start() }
     }
 
-    private fun loop(record: AudioRecord, raf: RandomAccessFile, onAutoStop: () -> Unit, onLevel: ((Float) -> Unit)?) {
+    private fun loop(record: AudioRecord, raf: RandomAccessFile, onAutoStop: () -> Unit, onLevel: ((Float) -> Unit)?, silenceStopMs: Long) {
         val buf = ShortArray(SAMPLE_RATE / 20) // 50 ms
         val bytes = ByteArray(buf.size * 2)
-        val silence = SilenceDetector(stopAfterMs = SILENCE_STOP_MS)
+        val silence = SilenceDetector(stopAfterMs = silenceStopMs)
         var totalMs = 0L
         var autoStopSent = false
         var wasPaused = false
@@ -150,7 +150,6 @@ class Recorder(private val context: Context) {
     companion object {
         private const val SAMPLE_RATE = 16_000
         private const val WAV_HEADER_SIZE = 44
-        private const val SILENCE_STOP_MS = 3_000L
         private const val MAX_RECORDING_MS = 5 * 60_000L
         private const val MIN_RECORDING_MS = 300
     }
